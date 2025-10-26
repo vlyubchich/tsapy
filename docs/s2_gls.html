@@ -85,6 +85,7 @@ div.csl-indent {
 <script src="site_libs/quarto-search/quarto-search.js"></script>
 <meta name="quarto:offset" content="./">
 <link href="./s1_wls.html" rel="prev">
+<link href="./tsapy_fav.png" rel="icon" type="image/png">
 <script src="site_libs/quarto-html/quarto.js" type="module"></script>
 <script src="site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
 <script src="site_libs/quarto-html/axe/axe-check.js" type="module"></script>
@@ -215,6 +216,12 @@ window.Quarto = {
 </li>
         <li class="sidebar-item">
   <div class="sidebar-item-container"> 
+  <a href="./l02_tsintro.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">2</span>&nbsp; <span class="chapter-title">Introduction to Time Series Analysis</span></span></a>
+  </div>
+</li>
+        <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
   <a href="./references.html" class="sidebar-item-text sidebar-link">
  <span class="menu-text">References</span></a>
   </div>
@@ -272,7 +279,7 @@ window.Quarto = {
 </header>
 
 
-<div id="d6afc3f1" class="cell" data-execution_count="1">
+<div id="c48ae117" class="cell" data-execution_count="1">
 <details class="code-fold">
 <summary>Code</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
@@ -322,7 +329,7 @@ y_t^* &amp;= \beta_0^* + \beta_1 x_t^*+w_t,
 <ol type="1">
 <li>Estimate the model in <a href="#eq-mod1t" class="quarto-xref">Equation&nbsp;<span>B.1</span></a> using OLS.</li>
 </ol>
-<div id="81a6ce7c" class="cell" data-execution_count="2">
+<div id="63f478cd" class="cell" data-execution_count="2">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>D <span class="op">=</span> pd.read_csv(<span class="st">"data/dish.txt"</span>, sep <span class="op">=</span> <span class="st">"</span><span class="ch">\t</span><span class="st">"</span>)</span>
 <span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="st">"YEAR"</span> <span class="kw">in</span> D.columns:</span>
 <span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    D <span class="op">=</span> D.rename(columns <span class="op">=</span> {<span class="st">"YEAR"</span>: <span class="st">"Year"</span>})</span>
@@ -333,7 +340,7 @@ y_t^* &amp;= \beta_0^* + \beta_1 x_t^*+w_t,
 \hat{\rho}=\frac{\sum_{t=2}^n\hat{\varepsilon}_t\hat{\varepsilon}_{t-1}}{\sum_{t=1}^n\hat{\varepsilon}^2_t}.
 \]</span></li>
 </ol>
-<div id="3b56c29b" class="cell" data-execution_count="3">
+<div id="6c09377c" class="cell" data-execution_count="3">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>e <span class="op">=</span> modDish_ols.resid.values</span>
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>rho <span class="op">=</span> np.<span class="bu">sum</span>(e[<span class="dv">1</span>:] <span class="op">*</span> e[:<span class="op">-</span><span class="dv">1</span>]) <span class="op">/</span> np.<span class="bu">sum</span>(e <span class="op">**</span> <span class="dv">2</span>)</span>
 <span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"Estimated rho: </span><span class="sc">{</span>rho<span class="sc">:.4f}</span><span class="ss">"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -344,7 +351,7 @@ y_t^* &amp;= \beta_0^* + \beta_1 x_t^*+w_t,
 <ol start="3" type="1">
 <li>Calculate transformed variables <span class="math inline">\(x^*_t\)</span> and <span class="math inline">\(y^*_t\)</span> and fit model in <a href="#eq-mod1w" class="quarto-xref">Equation&nbsp;<span>B.4</span></a>.</li>
 </ol>
-<div id="19b319d7" class="cell" data-execution_count="4">
+<div id="8f544421" class="cell" data-execution_count="4">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>y_star <span class="op">=</span> D[<span class="st">"DISH"</span>].iloc[<span class="dv">1</span>:].values <span class="op">-</span> rho <span class="op">*</span> D[<span class="st">"DISH"</span>].iloc[:<span class="op">-</span><span class="dv">1</span>].values</span>
 <span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>x_star <span class="op">=</span> D[<span class="st">"RES"</span>].iloc[<span class="dv">1</span>:].values <span class="op">-</span> rho <span class="op">*</span> D[<span class="st">"RES"</span>].iloc[:<span class="op">-</span><span class="dv">1</span>].values</span>
 <span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a></span>
@@ -357,8 +364,8 @@ y_t^* &amp;= \beta_0^* + \beta_1 x_t^*+w_t,
 Dep. Variable:                 y_star   R-squared:                       0.654
 Model:                            OLS   Adj. R-squared:                  0.639
 Method:                 Least Squares   F-statistic:                     43.43
-Date:                Sat, 25 Oct 2025   Prob (F-statistic):           1.01e-06
-Time:                        11:38:55   Log-Likelihood:                -172.64
+Date:                Sun, 26 Oct 2025   Prob (F-statistic):           1.01e-06
+Time:                        16:37:41   Log-Likelihood:                -172.64
 No. Observations:                  25   AIC:                             349.3
 Df Residuals:                      23   BIC:                             351.7
 Df Model:                           1                                         
@@ -418,7 +425,7 @@ Figure&nbsp;B.1: Residual plots of the original OLS model and the model transfor
 </div>
 </div>
 <p>Based on the runs test, there is not enough evidence of autocorrelation in the new residuals:</p>
-<div id="1ce2bb6a" class="cell" data-execution_count="6">
+<div id="aed68218" class="cell" data-execution_count="6">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>std_resid_ar1 <span class="op">=</span> (modDish_ar1.resid <span class="op">-</span> modDish_ar1.resid.mean()) <span class="op">/</span> modDish_ar1.resid.std(ddof <span class="op">=</span> <span class="dv">1</span>)</span>
 <span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>z_run, p_run <span class="op">=</span> runstest_1samp(std_resid_ar1, correction <span class="op">=</span> <span class="va">False</span>)</span>
 <span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"Runs test: z = </span><span class="sc">{</span>z_run<span class="sc">:.4f}</span><span class="ss">, p-value = </span><span class="sc">{</span>p_run<span class="sc">:.4f}</span><span class="ss">"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -432,7 +439,7 @@ Figure&nbsp;B.1: Residual plots of the original OLS model and the model transfor
 \hat{\boldsymbol{\beta}} = \left( \boldsymbol{X}^{\top}\boldsymbol{\Sigma}^{-1}\boldsymbol{X}\right)^{-1} \boldsymbol{X}^{\top}\boldsymbol{\Sigma}^{-1}\boldsymbol{Y},
 \tag{B.5}\]</span></span> where <span class="math inline">\(\boldsymbol{\Sigma}\)</span> is the covariance matrix. The method of weighted least squares (WLS; <a href="s1_wls.html" class="quarto-xref"><span>Appendix A</span></a>) is just a special case of the GLS. In the WLS approach, all the off-diagonal entries of <span class="math inline">\(\boldsymbol{\Sigma}\)</span> are 0.</p>
 <p>We can use statsmodels’ GLS with an AR(1) correlation structure to avoid iterating the steps from the previous example manually:</p>
-<div id="72997184" class="cell" data-execution_count="7">
+<div id="9d19ca33" class="cell" data-execution_count="7">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co"># For GLS with AR(1) errors, we use GLSAR (GLS with AutoRegressive errors)</span></span>
 <span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>modDish_ar1_v2 <span class="op">=</span> GLSAR(D[<span class="st">"DISH"</span>], sm.add_constant(D[<span class="st">"RES"</span>]), rho <span class="op">=</span> <span class="dv">1</span>).iterative_fit(maxiter <span class="op">=</span> <span class="dv">10</span>)</span>
 <span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(modDish_ar1_v2.summary())</span>
@@ -443,8 +450,8 @@ Figure&nbsp;B.1: Residual plots of the original OLS model and the model transfor
 Dep. Variable:                   DISH   R-squared:                       0.701
 Model:                          GLSAR   Adj. R-squared:                  0.688
 Method:                 Least Squares   F-statistic:                     54.00
-Date:                Sat, 25 Oct 2025   Prob (F-statistic):           1.78e-07
-Time:                        11:38:55   Log-Likelihood:                -167.30
+Date:                Sun, 26 Oct 2025   Prob (F-statistic):           1.78e-07
+Time:                        16:37:42   Log-Likelihood:                -167.30
 No. Observations:                  25   AIC:                             338.6
 Df Residuals:                      23   BIC:                             341.0
 Df Model:                           1                                         
