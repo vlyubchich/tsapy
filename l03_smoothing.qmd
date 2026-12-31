@@ -517,7 +517,7 @@ $$
 the updating equation is
 $$
 \begin{split}
-\hat{M}_1 &= Y_1\
+\hat{M}_1 &= Y_1\\
 \hat{M}_t &= \alpha Y_t + (1 - \alpha) \hat{M}_{t - 1}
 \end{split}
 $$
@@ -553,7 +553,7 @@ $$
 Usually, the initial (starting) values are
 $$
 \begin{split}
-a_{1} & = Y_{2}, \
+a_{1} & = Y_{2}, \\
 b_{1} & = Y_{2} - Y_{1}.
 \end{split}
 $$
@@ -618,8 +618,8 @@ We now use three smoothing parameters: $\alpha$, $\beta$, and $\gamma$ ($\alpha 
 The updating equations for the level ($a_t$), local trend ($b_t$), and seasonal factor ($S_t$) are:
 $$
 \begin{split}
-a_{t} & = \alpha Y_{t} / S_{t - m} + (1 - \alpha) ( a_{t - 1} + b_{t - 1}), \
-b_{t} & = \beta (a_{t} - a_{t - 1}) + (1 - \beta) b_{t - 1}, \
+a_{t} & = \alpha Y_{t} / S_{t - m} + (1 - \alpha) ( a_{t - 1} + b_{t - 1}), \\
+b_{t} & = \beta (a_{t} - a_{t - 1}) + (1 - \beta) b_{t - 1}, \\
 S_{t} & = \gamma Y_{t} / a_{t} + (1 - \gamma) S_{t - m}.
 \end{split}
 $$
@@ -639,8 +639,8 @@ The smoothing parameters $\alpha$, $\beta$ and $\gamma$ are estimated by minimiz
 The updating equations are
 $$
 \begin{split}
-a_{t} & = \alpha (Y_{t} - S_{t - m}) + (1 - \alpha) (a_{t - 1} + b_{t - 1}), \
-b_{t} & = \beta (a_{t} - a_{t - 1}) + (1 - \beta) b_{t - 1} \
+a_{t} & = \alpha (Y_{t} - S_{t - m}) + (1 - \alpha) (a_{t - 1} + b_{t - 1}), \\
+b_{t} & = \beta (a_{t} - a_{t - 1}) + (1 - \beta) b_{t - 1} \\
 S_{t} & = \gamma (Y_{t} - a_{t}) + (1 - \gamma) S_{t - m}.
 \end{split}
 $$
@@ -819,8 +819,8 @@ For each $k = 1, \dots, m$, we define the indicator
 $$
 X_{k,t} = \left\{
 \begin{array}{cl}
-1, & \mbox{if} ~ t ~ \text{corresponds to season} ~ k, \
-0, & \mbox{if} ~ t ~ \text{does not correspond to season} ~ k. \
+1, & \mbox{if} ~ t ~ \text{corresponds to season} ~ k, \\
+0, & \mbox{if} ~ t ~ \text{does not correspond to season} ~ k. \\
 \end{array}
 \right.
 $$
@@ -832,7 +832,7 @@ It does not matter which season is dropped although sometimes there are choices 
 Thus the general form of a seasonal model looks like
 $$
 \begin{split}
-f (Y_{t}) &= M_{t} + \beta_{2} X_{2,t} + \beta_{3} X_{3,t} + \dots + \beta_{m} X_{m,t} + \epsilon_{t} \
+f (Y_{t}) &= M_{t} + \beta_{2} X_{2,t} + \beta_{3} X_{3,t} + \dots + \beta_{m} X_{m,t} + \epsilon_{t} \\
 &= M_{t} + \sum_{i=2}^{m}\beta_{i} X_{i,t} + \epsilon_{t},
 \end{split}
 $$
@@ -913,7 +913,7 @@ We can fit a linear regression model using several pairs of trigonometric functi
 For example, for monthly observations
 $$
 \begin{split}
-cos_{k} (i) &= \cos (2 \pi ki / 12), \
+cos_{k} (i) &= \cos (2 \pi ki / 12), \\
 sin_{k} (i) &= \sin (2 \pi ki / 12),
 \end{split}
 $$
@@ -930,9 +930,9 @@ Hence, we can test the model with $k = 1$ and $k = 2$.
 We will construct the following trigonometric predictors:
 $$
 \begin{split}
-cos_{1,t} &= \cos(2 \pi \text{month}_t/12),\
-sin_{1,t} &= \sin(2 \pi \text{month}_t/12),\
-cos_{2,t} &= \cos(4 \pi \text{month}_t/12),\
+cos_{1,t} &= \cos(2 \pi \text{month}_t/12),\\
+sin_{1,t} &= \sin(2 \pi \text{month}_t/12),\\
+cos_{2,t} &= \cos(4 \pi \text{month}_t/12),\\
 sin_{2,t} &= \sin(4 \pi \text{month}_t/12)
 \end{split}
 $$
@@ -1258,7 +1258,7 @@ A big subset of time series models (particularly, models dealing with random wal
 Let $\Delta$ be the difference operator ($\nabla$ notation is also used sometimes), then the simple first-order differences are:
 $$
 \begin{split}
-\Delta Y_t &= Y_t - Y_{t-1} \
+\Delta Y_t &= Y_t - Y_{t-1} \\
 &=(1-B)Y_t,
 \end{split}
 $$
@@ -1268,10 +1268,10 @@ The **backshift operator** and difference operator are useful for a convenient r
 We will often use backshift operators in future lectures:
 $$
 \begin{split}
-B^0Y_{t} &= Y_{t} \
-BY_{t} &= Y_{t-1} \
-B^{2}Y_{t} &= Y_{t-2} \
-& \vdots \
+B^0Y_{t} &= Y_{t} \\
+BY_{t} &= Y_{t-1} \\
+B^{2}Y_{t} &= Y_{t-2} \\
+& \vdots \\
 B^{k}Y_{t} &= Y_{t-k}.
 \end{split}
 $$
@@ -1281,9 +1281,9 @@ For example, if we took second-order differences, $\Delta^2Y_t = (1-B)^2Y_t$, to
 The transformed series, $Y^*_t$, will be:
 $$
 \begin{split}
-Y^*_t & = (1-B)^2 (1 - B^{12})Y_t \
-& = (1 - 2B + B^2) (1 - B^{12})Y_t \
-& = (1 - 2B + B^2 - B^{12} + 2B^{13} - B^{14})Y_t \
+Y^*_t & = (1-B)^2 (1 - B^{12})Y_t \\
+& = (1 - 2B + B^2) (1 - B^{12})Y_t \\
+& = (1 - 2B + B^2 - B^{12} + 2B^{13} - B^{14})Y_t \\
 & = Y_t - 2Y_{t-1} + Y_{t-2} - Y_{t-12} + 2Y_{t-13}-Y_{t-14},
 \end{split}
 $$
@@ -1346,9 +1346,9 @@ where $Z_t \sim \mathrm{WN}(0,\sigma^2)$.
 The first-order differences of $X_t$ remove the linear trend:
 $$
 \begin{align}
-(1 - B)X_t &= X_t - X_{t-1} \
-&= a + b t + Z_t - (a + b (t - 1) + Z_{t-1}) \
-&= a + b t + Z_t - a - b t + b - Z_{t-1} \
+(1 - B)X_t &= X_t - X_{t-1} \\
+&= a + b t + Z_t - (a + b (t - 1) + Z_{t-1}) \\
+&= a + b t + Z_t - a - b t + b - Z_{t-1} \\
 &= b + Z_t - Z_{t-1}.
 \end{align}
 $$
@@ -1363,7 +1363,7 @@ Based on @fig-airpassengersdiff, differencing once with the non-seasonal and the
 The final series (denoted as `D1D12`) is
 $$
 \begin{split}
-D1D12_t & = (1 - B)(1 - B^{12})\lg Y_t = (1 - B - B^{12} + B^{13})\lg Y_t\
+D1D12_t & = (1 - B)(1 - B^{12})\lg Y_t = (1 - B - B^{12} + B^{13})\lg Y_t\\
 & = \lg Y_t - \lg Y_{t-1} - \lg Y_{t-12} + \lg Y_{t-13}.
 \end{split}
 $$

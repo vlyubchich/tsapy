@@ -69,6 +69,8 @@ The site is then available at `https://vlyubchich.github.io/tsapy/`.
 - Visualization:
   - Use seaborn/matplotlib (`sns.set_theme(style="whitegrid")`) and a consistent figure size (8x5 in; 10x4 for two-panel figures labeled A, B).
   - Use lowercase chunk labels (e.g., `fig-birthsacf`); labels with uppercase letters do not resolve as cross-references with the Jupyter engine.
+- Math:
+  - In multi-line display equations (`split`, `align`, `array`, `cases`, matrices), end rows with a double backslash `\\`. A single `\` (e.g., left after automated edits) is not a line break, so all rows render on one line.
 - Reproducibility:
   - Use `numpy.random.seed(seed)` in stochastic examples.
 
