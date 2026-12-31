@@ -14,7 +14,7 @@ pip install -r requirements.txt
 
 Core packages:
 - Data & math: numpy, pandas, scipy
-- Modeling: statsmodels (OLS, time series, diagnostics), pmdarima (auto-ARIMA), pygam (GAMs), arch (GARCH), linearmodels (panel), pingouin (Q–Q plots with confidence bands)
+- Modeling: statsmodels (OLS, time series, diagnostics), pmdarima (auto-ARIMA), pygam (GAMs), arch (GARCH), linearmodels (panel), pingouin (Q–Q plots with confidence bands), patsy (formula splines)
 - I/O: pyreadr (load .RData if needed), yfinance (download financial data)
 - Viz: matplotlib, seaborn
 
@@ -66,7 +66,10 @@ The site is then available at `https://vlyubchich.github.io/tsapy/`.
   - Correlation test: `scipy.stats.pearsonr(x, y)` with the result method `confidence_interval()` (in place of `cor.test()`)
   - ACF/PACF: `plot_acf(x, zero=False, bartlett_confint=False)` (constant ±1.96/√n bounds like `forecast::ggAcf()`) and `plot_pacf(x, zero=False)`
   - Ljung–Box: `statsmodels.stats.diagnostic.acorr_ljungbox`
-  - Causality: `statsmodels.tsa.stattools.grangercausalitytests`
+  - Cross-correlation: `cross_corr()`/`plot_ccf()` helpers in `l09_tsreg2.qmd` built on `statsmodels.tsa.stattools.ccf` (negative lags from `ccf(y, x)`; R's sign convention and default `lag.max`); sieve-bootstrapped CCF bands (in place of `funtimes::ccf_boot()`) use the L07 sieve bootstrap
+  - Regression with ARMA errors: `pmdarima.auto_arima(y, X = df[["x"]])` (use `X`; the old `exogenous` argument is silently ignored); the reported `intercept` is the ARMA constant c, so the regression intercept is c/(1 − φ1 − … − φp)
+  - GAMLSS: negative binomial (NBI) regression for both mean and dispersion via a custom `statsmodels.base.model.GenericLikelihoodModel` with patsy `bs(x, df = 4)` smooths (in place of `gamlss::gamlss()` with `pb()`), diagnosed with randomized quantile residuals
+  - Causality: `statsmodels.tsa.stattools.grangercausalitytests(data[["y", "x"]], maxlag = [1])` (in place of `lmtest::grangertest()`); equivalent nested-model F-tests with `statsmodels.stats.anova.anova_lm(restricted, full)`
   - Panel: `linearmodels.panel.PanelOLS`
 - Normality checks:
   - Shapiro–Wilk: `scipy.stats.shapiro(x)`
@@ -82,7 +85,7 @@ The site is then available at `https://vlyubchich.github.io/tsapy/`.
 ## Current status
 
 - The project is configured to run with the Jupyter engine (`_quarto.yml`).
-- Reviewed and published (listed in `_quarto.yml`): `l01_regression.qmd`, `l02_tsintro.qmd`, `l03_smoothing.qmd`, `l04_arma.qmd`, `l05_arima.qmd`, `l06_garch.qmd`, `l07_trendtest.qmd`, `l08_tsreg1.qmd`, appendices `s1_wls.qmd` and `s2_gls.qmd`.
-- Drafted in Python, pending review (commented out in `_quarto.yml`): `l09`, `l12`, `l13`.
+- Reviewed and published (listed in `_quarto.yml`): `l01_regression.qmd`, `l02_tsintro.qmd`, `l03_smoothing.qmd`, `l04_arma.qmd`, `l05_arima.qmd`, `l06_garch.qmd`, `l07_trendtest.qmd`, `l08_tsreg1.qmd`, `l09_tsreg2.qmd`, appendices `s1_wls.qmd` and `s2_gls.qmd`.
+- Drafted in Python, pending review (commented out in `_quarto.yml`): `l12`, `l13`.
 - Not started (R placeholders only): `l10_causality.qmd`, `l11_panel.qmd`.
 - Chapters are translated in-place (keeping filenames) and uncommented in `_quarto.yml` once reviewed.
