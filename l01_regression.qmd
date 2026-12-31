@@ -248,7 +248,7 @@ Statistical software packages usually provide exact $p$-values based on the null
 
 Apply the Durbin--Watson test to the residuals from the dishwashers example, i.e., `DISH` vs. `RES`, using the Python package `statsmodels`.
 The function `durbin_watson()` returns only the test statistic, so we compute the one-sided $p$-value ($H_1{:}~\rho > 0$) using the normal approximation above.
-For small samples, this approximation is less accurate than the exact $p$-values reported by some software (e.g., the R package `lmtest`).
+For small samples, this approximation is less accurate than exact $p$-values based on the null distribution of the test statistic.
 
 ```{python}
 #| code-fold: false
@@ -418,7 +418,7 @@ Note that the proportion of observations less than or equal to $X_{(k/n)}$ is ex
 Hence $X_{(k/n)}$, called the $k$th *sample quantile*, is an estimate of the population quantile $x_{(k/n)}$.
 
 The normal Q-Q plot is obtained by plotting the sample quantiles vs. the quantiles of the standard normal distribution. 
-Python's `statsmodels` library provides functions to create Q-Q plots with confidence bands.
+The Python package `pingouin` provides a function to create Q-Q plots with confidence bands.
 
 ::: {.callout-note icon=false}
 

@@ -23,12 +23,8 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 import matplotlib.pyplot as plt
-import statsmodels.api as sm
 from statsmodels.tsa.seasonal import seasonal_decompose
 from statsmodels.graphics.tsaplots import plot_acf, plot_pacf
-from statsmodels.stats.diagnostic import acorr_ljungbox
-from statsmodels import datasets
-import matplotlib.dates as mdates
 
 sns.set_theme(style = "whitegrid")
 np.set_printoptions(precision = 3)
@@ -47,86 +43,47 @@ A time series is a realization of a stochastic process.
 
 We shall frequently use the term *time series* to mean both the data and the process.
 
-Let's try to describe the patterns we see in @fig-macrodata, @fig-sunspots, and @fig-airline.
+Let's try to describe the patterns we see in @fig-sentiment, @fig-johnsonjohnson, and @fig-accdeaths.
 
 ```{python}
-#| label: fig-macrodata
-#| fig-cap: "Quarterly U.S. macroeconomic data: Real GDP. Notice the overall increasing trend with some fluctuations."
+#| label: fig-sentiment
+#| fig-cap: "Monthly index of consumer sentiment, the University of Michigan Consumer Survey (1966:Q1 = 100)."
 
-# Load U.S. macroeconomic data from statsmodels
-macro = datasets.macrodata.load_pandas().data
-# Construct PeriodIndex using the new API and convert to quarter-end timestamps
-q_idx = pd.PeriodIndex.from_fields(year = macro.year.astype(int), quarter = macro.quarter.astype(int), freq = 'Q')
-macro['quarter_dt'] = q_idx.to_timestamp(how = 'end')
+# Series UMCSENT from FRED (https://fred.stlouisfed.org/series/UMCSENT), 1980--2019
+sentiment = pd.read_csv("data/Michigan_CS.csv", parse_dates = ["date"], index_col = "date")["UMCSENT"]
 
-fig, ax = plt.subplots(figsize = (10, 4))
-ax.plot(macro['quarter_dt'], macro['realgdp'])
+fig, ax = plt.subplots(figsize = (8, 5))
+ax.plot(sentiment.index, sentiment)
 ax.set_xlabel('')
-ax.set_ylabel('Real GDP (billions of 2009 dollars)')
-# Use date locators/formatters instead of manual ticklabel rotation
-locator = mdates.AutoDateLocator(minticks = 5, maxticks = 10)
-ax.xaxis.set_major_locator(locator)
-ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator))
-fig = plt.gcf()
-fig.autofmt_xdate()
+ax.set_ylabel('Index')
 plt.tight_layout()
 plt.show()
 ```
 
 ```{python}
-#| label: fig-sunspots
-#| fig-cap: "[Monthly mean American sunspot numbers](https://www.ngdc.noaa.gov/stp/space-weather/solar-data/solar-indices/sunspot-numbers/american/tables/table_aavso-arssn_monthly.txt), 1944--2017. Notice the apparent periodicity and varying amplitude."
+#| label: fig-johnsonjohnson
+#| fig-cap: "Quarterly earnings (dollars) per Johnson & Johnson share, 1960--1980."
 
-# Load monthly sunspot data
-sunspots_file = 'data/table_aavso-arssn_monthly.txt'
+jj = pd.read_csv("data/JohnsonJohnson.csv", parse_dates = ["date"], index_col = "date")["earnings"]
 
-# Read the data, skipping header rows and handling empty lines
-sunspots_data = []
-with open(sunspots_file, 'r') as f:
-    for line in f:
-        line = line.strip()
-        if not line or line.startswith('=') or line.startswith('Year') or 'MONTHLY' in line:
-            continue
-        parts = line.split()
-        if len(parts) >= 2:  # At least year and one month
-            try:
-                year = int(parts[0])
-                for month_idx, value in enumerate(parts[1:], start = 1):
-                    if month_idx > 12:  # Only 12 months
-                        break
-                    try:
-                        sunspots_data.append({
-                            'date': pd.Timestamp(year = year, month = month_idx, day = 1),
-                            'sunspots': float(value)
-                        })
-                    except ValueError:
-                        pass
-            except ValueError:
-                continue
-
-sunspots = pd.DataFrame(sunspots_data).set_index('date')
-
-fig, ax = plt.subplots(figsize = (10, 4))
-ax.plot(sunspots.index, sunspots['sunspots'])
+fig, ax = plt.subplots(figsize = (8, 5))
+ax.plot(jj.index, jj)
 ax.set_xlabel('')
-ax.set_ylabel('Sunspot number')
+ax.set_ylabel('Earnings per share (USD)')
 plt.tight_layout()
 plt.show()
 ```
 
 ```{python}
-#| label: fig-airline
-#| fig-cap: "Monthly airline passenger numbers (thousands), 1949--1960. Notice the increasing trend and seasonal pattern."
+#| label: fig-accdeaths
+#| fig-cap: "Monthly totals of accidental deaths in the USA, 1973--1978."
 
-# Load airline passengers data from statsmodels
-airline = datasets.get_rdataset('AirPassengers', 'datasets').data
-airline['time'] = pd.date_range(start = '1949-01', periods = len(airline), freq = 'ME')
-airline = airline.set_index('time')
+accdeaths = pd.read_csv("data/accdeaths.csv", parse_dates = ["date"], index_col = "date")["deaths"]
 
-fig, ax = plt.subplots(figsize = (10, 4))
-ax.plot(airline.index, airline['value'])
+fig, ax = plt.subplots(figsize = (8, 5))
+ax.plot(accdeaths.index, accdeaths)
 ax.set_xlabel('')
-ax.set_ylabel('Number of passengers (thousands)')
+ax.set_ylabel('Number of accidental deaths')
 plt.tight_layout()
 plt.show()
 ```
@@ -135,7 +92,7 @@ In this course, we will be interested in modeling time series to learn more abou
 Typically, we will use the historical data (or some appropriate subset of it) to build our forecasting models.
 
 
-## Decomposition of time series 
+## Decomposition of time series
 
 A time series can generally be expressed as a sum or product of four distinct components:
 $$
@@ -162,44 +119,22 @@ We do not explicitly model $C_t$ in this course.
 1. $\epsilon_t$ is the *residual* or error and represents the remaining unexplained variation in $Y_t$. 
 In other words, it is a random or stochastic component.
 
-@fig-airlinedecomp illustrates an automatic decomposition, however, because the user has too little control over how the decomposition is done, this function is *not recommended*. 
+@fig-births illustrates an automatic decomposition, however, because the user has too little control over how the decomposition is done, this function is *not recommended*. 
 We will talk about the alternatives in the next lecture.
 
 ```{python}
-#| label: fig-airlinedecomp
-#| fig-cap: "Time-series decomposition of monthly airline passenger numbers (thousands), 1949--1960."
+#| label: fig-births
+#| fig-cap: "Time-series decomposition of the monthly number of births in New York City (thousands), 1946--1959."
 #| fig-height: 7
 
-# Perform seasonal decomposition
-decomp = seasonal_decompose(airline['value'], model = 'multiplicative', period = 12)
+# Source: http://robjhyndman.com/tsdldata/data/nybirths.dat
+births = np.loadtxt("data/nybirths.dat")
+births = pd.Series(births, name = "births", 
+                   index = pd.date_range("1946-01", periods = len(births), freq = "MS"))
 
-# Plot the decomposition
-fig, axes = plt.subplots(4, 1, figsize = (10, 8))
-
-# Original series
-axes[0].plot(airline.index, airline['value'], color = 'black')
-axes[0].set_ylabel('Observed')
-axes[0].set_xlabel('')
-axes[0].grid(True, alpha = 0.3)
-
-# Trend
-axes[1].plot(airline.index, decomp.trend, color = 'tab:blue')
-axes[1].set_ylabel('Trend')
-axes[1].set_xlabel('')
-axes[1].grid(True, alpha = 0.3)
-
-# Seasonal
-axes[2].plot(airline.index, decomp.seasonal, color = 'tab:green')
-axes[2].set_ylabel('Seasonal')
-axes[2].set_xlabel('')
-axes[2].grid(True, alpha = 0.3)
-
-# Residual
-axes[3].plot(airline.index, decomp.resid, color = 'tab:red')
-axes[3].set_ylabel('Residual')
-axes[3].set_xlabel('Time')
-axes[3].grid(True, alpha = 0.3)
-
+decomp = seasonal_decompose(births, model = "additive", period = 12)
+fig = decomp.plot()
+fig.set_size_inches(8, 7)
 plt.tight_layout()
 plt.show()
 ```
@@ -257,12 +192,13 @@ We should create an appropriate univariate model (like in @eq-funiv) to serve as
 ## Example: Identify the time-series components in these plots
 
 ```{python}
-#| label: fig-sunspots2
-#| fig-cap: "Monthly mean American sunspot numbers. Notice the apparent periodicity, large variability when the series is at a high level, and small variability when the series is at a low level. This series is likely to have no trend over the time we have been able to observe it, though it may have a nearly perfectly periodic component."
+#| label: fig-sunspots
+#| fig-cap: "Monthly mean relative sunspot numbers from 1749 to 1983. Collected at Swiss Federal Observatory, Zurich until 1960, then Tokyo Astronomical Observatory. Notice the apparent periodicity, large variability when the series is at a high level, and small variability when the series is at a low level. This series is likely to have no trend over the time we have been able to observe it, though it may have a nearly perfectly periodic component."
 
-# Reuse the monthly sunspot data from earlier
-fig, ax = plt.subplots(figsize = (10, 4))
-ax.plot(sunspots.index, sunspots['sunspots'])
+sunspots = pd.read_csv("data/sunspots.csv", parse_dates = ["date"], index_col = "date")["sunspots"]
+
+fig, ax = plt.subplots(figsize = (8, 5))
+ax.plot(sunspots.index, sunspots)
 ax.set_xlabel('')
 ax.set_ylabel('Sunspot number')
 plt.tight_layout()
@@ -273,13 +209,10 @@ plt.show()
 #| label: fig-lynx
 #| fig-cap: "Annual numbers of lynx trappings for 1821--1934 in Canada. There is a clear cycle of about 10 years in length (the period is 10 years). There is potentially also a longer-term cycle."
 
-# Load Canadian lynx data
-lynx = datasets.get_rdataset('lynx', 'datasets').data
-lynx['time'] = pd.date_range(start = '1821', periods = len(lynx), freq = 'YE')
-lynx = lynx.set_index('time')
+lynx = pd.read_csv("data/lynx.csv", index_col = "year")["lynx"]
 
-fig, ax = plt.subplots(figsize = (10, 4))
-ax.plot(lynx.index, lynx['value'])
+fig, ax = plt.subplots(figsize = (8, 5))
+ax.plot(lynx.index, lynx)
 ax.set_xlabel('')
 ax.set_ylabel('Number of lynx trappings')
 plt.tight_layout()
@@ -290,29 +223,26 @@ plt.show()
 #| label: fig-nile
 #| fig-cap: "Annual flow of the river Nile at Aswan, 1871--1970. There are signs of nonlinear dynamics or a changepoint."
 
-# Load Nile data
-nile = datasets.get_rdataset('Nile', 'datasets').data
-nile['time'] = pd.date_range(start = '1871', periods = len(nile), freq = 'YE')
-nile = nile.set_index('time')
+nile = pd.read_csv("data/Nile.csv", index_col = "year")["flow"]
 
-fig, ax = plt.subplots(figsize = (10, 4))
-ax.plot(nile.index, nile['value'])
+fig, ax = plt.subplots(figsize = (8, 5))
+ax.plot(nile.index, nile)
 ax.set_xlabel('')
-ax.set_ylabel(r'Annual flow ($10^8$ m³)')
+ax.set_ylabel(r'Annual flow ($10^8$ m$^3$)')
 plt.tight_layout()
 plt.show()
 ```
 
 ```{python}
 #| label: fig-co2
-#| fig-cap: "Monthly Mauna Loa atmospheric CO$_2$ concentration. There is a strong trend and a strong annual cycle."
+#| fig-cap: "Monthly Mauna Loa atmospheric CO$_2$ concentration, 1959--1997. There is a strong trend and a strong annual cycle."
 
-# Load CO2 data from statsmodels
-co2 = datasets.co2.load_pandas().data
-co2 = co2.ffill()  # Forward fill missing values
+# Weekly data (with gaps), aggregated to monthly means
+co2 = pd.read_csv("data/co2.csv", parse_dates = ["date"], index_col = "date")["co2"]
+co2 = co2.interpolate().resample("MS").mean().loc["1959":"1997"]
 
-fig, ax = plt.subplots(figsize = (10, 4))
-ax.plot(co2.index, co2['co2'])
+fig, ax = plt.subplots(figsize = (8, 5))
+ax.plot(co2.index, co2)
 ax.set_xlabel('')
 ax.set_ylabel(r'CO$_2$ concentration (ppm)')
 plt.tight_layout()
@@ -321,49 +251,29 @@ plt.show()
 
 ```{python}
 #| label: fig-consumption
-#| fig-cap: "U.S. quarterly personal consumption expenditures (billions of chained 2009 dollars). There is a clear increasing trend of a relatively complex shape. Also, the variability increased in the later years."
+#| fig-cap: "Quarterly personal disposable income (Canada, 1947--1996). There is a clear increasing trend of a relatively complex shape. Also, the variability increased in the later years."
 
-# Use macroeconomic consumption data
-fig, ax = plt.subplots(figsize = (10, 4))
-ax.plot(macro['quarter_dt'], macro['realcons'])
+consumption = pd.read_csv("data/Consumption.csv", parse_dates = ["date"], index_col = "date")
+income = consumption["yd"] / 1000
+
+fig, ax = plt.subplots(figsize = (8, 5))
+ax.plot(income.index, income)
 ax.set_xlabel('')
-ax.set_ylabel('Real consumption (billions of 2009 dollars)')
-locator = mdates.AutoDateLocator(minticks = 5, maxticks = 10)
-ax.xaxis.set_major_locator(locator)
-ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator))
-fig = plt.gcf()
-fig.autofmt_xdate()
+ax.set_ylabel('Income (thousand 1986 dollars)')
 plt.tight_layout()
 plt.show()
 ```
 
 ```{python}
-#| label: fig-volatility
-#| fig-cap: "Daily returns of the S&P 500 index. The mean and variance are constant overall (not increasing or decreasing), but there are clusters of volatility."
+#| label: fig-sp500
+#| fig-cap: "Daily returns (change in log index) on Standard & Poor's 500 Index, 1981-01 to 1991-04. Business days are used as the time index to avoid data gaps during non-trading days. The mean and variance are constant overall (not increasing or decreasing), but there are clusters of volatility."
 
-import yfinance as yf
-import datetime as dt
+sp500 = pd.read_csv("data/SP500.csv")["r500"]
 
-# Set the ticker for the S&P 500 index
-ticker = "^GSPC"
-
-# Define the time period
-end_date = dt.datetime(2025, 9, 30)
-start_date = end_date - dt.timedelta(days = 5 * 365)  # 5 years of data
-
-# Download the historical data and use auto_adjust to get clean column names
-sp500_data = yf.download(ticker, start = start_date, end = end_date, 
-                        progress = False, auto_adjust = True)
-
-# Calculate daily returns (percentage change) using Close price
-returns = sp500_data['Close'].pct_change()
-
-# Plot the daily returns
-fig, ax = plt.subplots(figsize = (10, 4))
-ax.plot(returns.index, returns)
-ax.set_xlabel('')
+fig, ax = plt.subplots(figsize = (8, 5))
+ax.plot(sp500)
+ax.set_xlabel('Business day')
 ax.set_ylabel('Daily return')
-ax.axhline(y = 0, color = 'gray', linestyle = '--', linewidth = 0.5, alpha = 0.5)
 plt.tight_layout()
 plt.show()
 ```
@@ -458,9 +368,9 @@ $$
 \hat{\gamma}_X(h)= n^{-1}\sum_{t=1}^{n-k}(x_{t+h}- \bar{x})(x_t - \bar{x}),
 $$
 with $\hat{\gamma}_X(h) = \hat{\gamma}_X(-h)$ for $h = 0,1,\dots, n-1$. 
-In R, use `acf(X, type = "covariance")`.
+In Python, use the function `acovf()` from `statsmodels.tsa.stattools`.
 
-The *sample autocorrelation function* is defined as (in R, use `acf(X)`):
+The *sample autocorrelation function* is defined as (in Python, use `acf()` from `statsmodels.tsa.stattools`):
 $$
 \hat{\rho}_X(h)=\frac{\hat{\gamma}_X(h)}{\hat{\gamma}_X(0)}.
 $$
@@ -482,9 +392,15 @@ $$
 for all positive integers $n$ and vectors $\boldsymbol{a} = (a_1, \dots, a_n)^{\top}$ with real-valued elements $a_i$.
 1. The autocorrelation function $\rho(\cdot)$ has all the properties of autocovariance function plus $\rho(0)=1$.
 1. For i.i.d. noise with finite variance, the sample autocorrelations $\hat{\rho}(h)$, $h>0$, are approximately $N(0,1/n)$ for large sample size $n$. 
-Hence, approximately 95% of the sample autocorrelations should fall between the bounds $\pm1.96/\sqrt{n}$ (1.96 is the 0.975th quantile of the standard normal distribution) -- this is the bound automatically drawn by the R function `acf()`.
+Hence, approximately 95% of the sample autocorrelations should fall between the bounds $\pm1.96/\sqrt{n}$ (1.96 is the 0.975th quantile of the standard normal distribution) -- this is the bound drawn by the function `plot_acf()` from `statsmodels` with the argument `bartlett_confint = False`.
 Autocorrelations that reach outside this bound are then statistically significant.
-Note that in R as a rule of thumb the *default maximal lag* is $10 \log_{10}(n)$, and the same $n$ is used for the confidence bounds at all lags (however, in reality, samples of different sizes are used for each lag).
+Note that in `statsmodels` as a rule of thumb the *default maximal lag* is $10 \log_{10}(n)$, and with `bartlett_confint = False` the same $n$ is used for the confidence bounds at all lags (however, in reality, samples of different sizes are used for each lag).
+
+::: {.callout-note}
+By default, `plot_acf()` uses `bartlett_confint = True`, i.e., Bartlett's formula, under which the confidence bounds widen with the lag. 
+These bounds assume that the series is a moving average process of order $h-1$ when testing the autocorrelation at lag $h$. 
+In this course, we will test departures from i.i.d. noise, so we set `bartlett_confint = False`.
+:::
 
 ::: {.callout-note}
 The last property is yet another tool for testing autocorrelation in a time series, in addition to those listed in @sec-regression.
@@ -503,34 +419,35 @@ $$
 Q_h = n(n + 2) \sum_{j = 1}^h\frac{\hat{\rho}_j^2}{n - j}.
 $$
 Under the null hypothesis, $Q_h$ has a $\chi^2$ distribution with $h$ degrees of freedom.
-In R, this test is implemented in the function `Box.test()` with the argument `type = "Ljung-Box"` and in the function `tsdiag()`.
+In Python, this test is implemented in the function `acorr_ljungbox()` from `statsmodels.stats.diagnostic` and in the method `test_serial_correlation()` of fitted ARIMA models in `statsmodels`.
 
 ::: {.callout-note icon=false}
 
 ## Example: Compare ACFs of time series with and without a strong trend
 
-The time series plot of airline passengers in @fig-airlineacf shows a trend. 
+The time series plot of births in @fig-birthsacf shows a trend. 
 The time series is not stationary. 
 Thus, the calculated ACF is mostly useless (it is calculated under the assumption of stationarity), but we notice some periodicity in the ACF -- it is a sign of periodicity in the time series itself (seasonality). 
 Need to remove the trend (and seasonality) and repeat the ACF analysis.
 
-Compare with the plots for river flow in @fig-flowacf.
+Compare with the plots for accidental deaths in @fig-accdeathsacf.
 
 ```{python}
-#| label: fig-airlineacf
-#| fig-cap: "Time series plot and sample ACF of monthly airline passenger numbers, 1949--1960."
+#| label: fig-birthsacf
+#| fig-cap: "Time series plot and sample ACF of the monthly number of births in New York City, 1946--1959."
 
 fig, axes = plt.subplots(1, 2, figsize = (10, 4))
 
 # Time series plot
-axes[0].plot(airline.index, airline['value'])
-axes[0].set_xlabel('Time')
-axes[0].set_ylabel('Number of passengers (thousands)')
+axes[0].plot(births.index, births)
+axes[0].set_xlabel('')
+axes[0].set_ylabel('Number of births (thousands)')
 axes[0].set_title('A')
 
 # ACF plot
-plot_acf(airline['value'], lags = 40, ax = axes[1], alpha = 0.05)
+plot_acf(births, lags = 24, zero = False, bartlett_confint = False, ax = axes[1])
 axes[1].set_xlabel('Lag (months)')
+axes[1].set_ylabel('ACF')
 axes[1].set_title('B')
 
 plt.tight_layout()
@@ -538,46 +455,72 @@ plt.show()
 ```
 
 ```{python}
-#| label: fig-flowacf
-#| fig-cap: "Time series plot and sample ACF of annual Nile river flow at Aswan."
+#| label: fig-accdeathsacf
+#| fig-cap: "Time series plot and sample ACF of monthly totals of accidental deaths in the USA, 1973--1978."
 
 fig, axes = plt.subplots(1, 2, figsize = (10, 4))
 
 # Time series plot
-axes[0].plot(nile.index, nile['value'])
-axes[0].set_xlabel('Time')
-axes[0].set_ylabel(r'Annual flow ($10^8$ m³)')
+axes[0].plot(accdeaths.index, accdeaths)
+axes[0].set_xlabel('')
+axes[0].set_ylabel('Number of accidental deaths')
 axes[0].set_title('A')
-axes[0].grid(True, alpha = 0.3)
 
-# ACF plot (lags in years)
-plot_acf(nile['value'], lags = 40, ax = axes[1], alpha = 0.05)
-axes[1].set_xlabel('Lag (years)')
+# ACF plot
+plot_acf(accdeaths, lags = 24, zero = False, bartlett_confint = False, ax = axes[1])
+axes[1].set_xlabel('Lag (months)')
+axes[1].set_ylabel('ACF')
 axes[1].set_title('B')
 
 plt.tight_layout()
 plt.show()
 ```
 
-@fig-flowacf shows substantial year-to-year dependence in the annual flow series. 
-The ACF decays slowly with several significant low-lag correlations; historical analyses also note a changepoint around 1899.
+@fig-accdeathsacf shows a slight trend of declining, then increasing deaths; the seasonal component in this time series is more dominant.
+The seasonal cycle of 12 months is clearly visible in the ACF.
 :::
 
 ::: {.callout-note}
-In Python, ACF and PACF plots from statsmodels show lags in terms of the number of observations. 
-For monthly data, lag 12 corresponds to one year, lag 24 to two years, and so on.
-The interpretation is straightforward since the lag values directly represent the number of time periods.
+In `statsmodels`, the lags in ACF plots are always measured in the number of observations, regardless of the time index of the series. 
+The calendar information (including the frequency, i.e., the spacing between observations) is stored in the index of a pandas series:
 
-Unlike R's `ts` objects which have a `frequency` attribute, pandas time series use explicit datetime indices.
-This makes it clearer what each lag represents, though you need to be aware of your data's frequency when interpreting results.
+```{python}
+#| code-fold: false
+
+print(births.index.freqstr)
+print(births.index[:3])
+```
+
+For monthly data, as in the example here, the lag $h=12$ months corresponds to one whole period (one year). 
+If we prefer to measure lags in periods, we can relabel the horizontal axis; the ACF values stay the same (@fig-acfs). 
+Hence, here the ACF at lag 0.5 (@fig-acfs A) means autocorrelation with the lag $h=6$ months (@fig-acfs B); lag 1 (@fig-acfs A) corresponds to one whole period of $h=12$ months (@fig-acfs B), and so on.
+
+```{python}
+#| label: fig-acfs
+#| fig-cap: "The same sample ACF with lags labeled in periods (years) and in the number of observations (months)."
+
+fig, axes = plt.subplots(1, 2, figsize = (10, 4))
+
+plot_acf(births, lags = 37, bartlett_confint = False, ax = axes[0])
+axes[0].set_xticks(np.arange(0, 37, 6))
+axes[0].set_xticklabels(np.arange(0, 37, 6) / 12)
+axes[0].set_xlabel('Lag (years)')
+axes[0].set_title('A) Lags in periods')
+
+plot_acf(births, lags = 37, bartlett_confint = False, ax = axes[1])
+axes[1].set_xlabel('Lag (months)')
+axes[1].set_title('B) Lags in observations')
+
+plt.tight_layout()
+plt.show()
+```
 :::
 
 ::: {.callout-note}
-For time series with varying periods (e.g., different numbers of days due to leap years), pandas datetime indices are recommended over fixed-frequency approaches.
-Pandas provides flexible datetime handling with proper support for irregular periods, business days, and custom frequencies.
+A pandas `DatetimeIndex` handles varying periods (e.g., different numbers of days in months or years because of leap years), and pandas offers many frequency aliases, such as `'D'` (daily), `'B'` (business day), `'W'` (weekly), `'MS'` (month start), `'QS'` (quarter start), and `'YS'` (year start).
 
-Common frequency strings in pandas include: `'D'` for daily, `'B'` for business day, `'W'` for weekly, `'M'` for month end, `'MS'` for month start, `'Q'` for quarter end, `'YE'` for year end, and many more.
-See the pandas documentation for a complete list of frequency aliases.
+Setting a time index usually is not required for analysis, but it is convenient for plotting and for time-based selection and aggregation (e.g., `co2.loc["1959":"1997"]` or `co2.resample("MS").mean()` above). 
+Most of the time we use plain NumPy arrays, pandas series, and data frames in Python.
 :::
 
 ACF measures the correlation between $X_t$ and $X_{t+h}$.
@@ -619,6 +562,8 @@ $$
 \end{cases}
 $$
 
+To obtain sample estimates of PACF in Python, use `pacf()` from `statsmodels.tsa.stattools` or plot them with `plot_pacf()` from `statsmodels.graphics.tsaplots`.
+
 Correlation and partial correlation coefficients measure the strength and direction of the relationship, changing within $[-1, 1]$. 
 The percent of explained variance for the case of two variables is measured by squared correlation (r-squared; $R^2$; coefficient of determination) changing within $[0, 1]$, so a correlation of 0.2 means only 4% of variance explained by the simple linear relationship (regression). 
 To report a partial correlation, for example, of 0.2 at lag 3, one could say something like 
@@ -632,25 +577,25 @@ This suggests using as a preliminary estimator of the order $p$ the smallest val
 
 ::: {.callout-note icon=false}
 
-## Example: ACF and PACF of CO₂ concentration
+## Example: ACF and PACF of accdeaths
 
-By plotting ACF and PACF (@fig-co2pacf), we observe strong autocorrelation patterns due to both trend and seasonality. 
+By plotting ACF and PACF (@fig-accdeathspacf), we observe that most of the temporal dependence (autocorrelation) in this time series is due to correlation with the immediately preceding values (see PACF at lag 1). 
 
 ```{python}
-#| label: fig-co2pacf
-#| fig-cap: "ACF and PACF plots of monthly CO₂ concentration."
+#| label: fig-accdeathspacf
+#| fig-cap: "ACF and PACF plots of the monthly accidental deaths."
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
+fig, axes = plt.subplots(1, 2, figsize = (10, 4))
 
-# ACF plot
-plot_acf(co2['co2'].dropna(), lags = 40, ax = axes[0], alpha = 0.05)
+plot_acf(accdeaths, lags = 24, zero = False, bartlett_confint = False, ax = axes[0])
 axes[0].set_xlabel('Lag (months)')
-axes[0].set_title('A: ACF')
+axes[0].set_ylabel('ACF')
+axes[0].set_title('A')
 
-# PACF plot
-plot_pacf(co2['co2'].dropna(), lags = 40, ax = axes[1], alpha = 0.05)
+plot_pacf(accdeaths, lags = 24, zero = False, ax = axes[1])
 axes[1].set_xlabel('Lag (months)')
-axes[1].set_title('B: PACF')
+axes[1].set_ylabel('PACF')
+axes[1].set_title('B')
 
 plt.tight_layout()
 plt.show()
@@ -668,7 +613,7 @@ White noise is also an example of a weakly stationary time series.
 The i.i.d. noise is strictly stationary (all moments of the distribution stay identical through time), and i.i.d. noise with finite variance is also white noise.
 
 Time-series dependence can be quantified using a (partial) autocorrelation function. 
-We defined (P)ACF for stationary series; R functions also assume stationarity of the time series when calculating ACF or PACF.
+We defined (P)ACF for stationary series; Python functions also assume stationarity of the time series when calculating ACF or PACF.
 
 After developing several models for modeling and forecasting time series, we can compare them quantitatively in cross-validation. 
 For time series, it is typical to have the testing set (or a validation fold) to be after the training set. 

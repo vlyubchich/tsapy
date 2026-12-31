@@ -47,27 +47,31 @@ The site is then available at `https://vlyubchich.github.io/tsapy/`.
 - Data loading:
   - `read.delim("data/dish.txt")` → `pandas.read_csv("data/dish.txt", sep="\t")`
   - For `.RData`, prefer `pyreadr.read_r()` or pre-convert to CSV/Parquet once and commit to `data/`.
+  - Every dataset used in a chapter is stored in `data/` and read locally, so chapters render offline. Datasets from R packages (`datasets`, `MASS`, `Ecdat`, ...) are fetched once with `sm.datasets.get_rdataset(name, package).data` and saved as CSV with a `date` (or `year`) column; read them with `pd.read_csv("data/accdeaths.csv", parse_dates=["date"], index_col="date")`.
 - Modeling:
   - `lm(y ~ x1 + x2, data=...)` → `statsmodels.formula.api.ols("y ~ x1 + x2", data=...).fit()`
   - Durbin–Watson: `statsmodels.stats.stattools.durbin_watson(resid)`
   - Runs test: `statsmodels.sandbox.stats.runs.runstest_1samp(resid, cutoff="median", correction=False)` (median cutoff matches R's `lawstat`/`randtests`)
   - ARIMA/SARIMAX: `statsmodels.tsa.statespace.SARIMAX` or `pmdarima.auto_arima`
   - GARCH: `arch.arch_model`
+  - ACF/PACF: `plot_acf(x, zero=False, bartlett_confint=False)` (constant ±1.96/√n bounds like `forecast::ggAcf()`) and `plot_pacf(x, zero=False)`
+  - Ljung–Box: `statsmodels.stats.diagnostic.acorr_ljungbox`
   - Causality: `statsmodels.tsa.stattools.grangercausalitytests`
   - Panel: `linearmodels.panel.PanelOLS`
 - Normality checks:
   - Shapiro–Wilk: `scipy.stats.shapiro(x)`
   - Q–Q plots: `pingouin.qqplot(x, confidence=0.95)` (with a confidence envelope, like `ggpubr::ggqqplot()`) or `statsmodels.api.qqplot(x, line="q")`
 - Visualization:
-  - Use seaborn/matplotlib (`sns.set_theme(style="whitegrid")`) and a consistent figure size (8x5 in).
+  - Use seaborn/matplotlib (`sns.set_theme(style="whitegrid")`) and a consistent figure size (8x5 in; 10x4 for two-panel figures labeled A, B).
+  - Use lowercase chunk labels (e.g., `fig-birthsacf`); labels with uppercase letters do not resolve as cross-references with the Jupyter engine.
 - Reproducibility:
   - Use `numpy.random.seed(seed)` in stochastic examples.
 
 ## Current status
 
 - The project is configured to run with the Jupyter engine (`_quarto.yml`).
-- Reviewed and published (listed in `_quarto.yml`): `l01_regression.qmd`, appendices `s1_wls.qmd` and `s2_gls.qmd`.
-- Drafted in Python, pending review (commented out in `_quarto.yml`): `l02`–`l09`, `l12`, `l13`.
+- Reviewed and published (listed in `_quarto.yml`): `l01_regression.qmd`, `l02_tsintro.qmd`, appendices `s1_wls.qmd` and `s2_gls.qmd`.
+- Drafted in Python, pending review (commented out in `_quarto.yml`): `l03`–`l09`, `l12`, `l13`.
   `l03_smoothing.qmd` and `l04_arma.qmd` each still contain one R chunk.
 - Not started (R placeholders only): `l10_causality.qmd`, `l11_panel.qmd`.
 - Chapters are translated in-place (keeping filenames) and uncommented in `_quarto.yml` once reviewed.
