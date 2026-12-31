@@ -1,15 +1,27 @@
 ---
-output: html_document
-editor_options:
-    chunk_output_type: console
+title: "Spectral Analysis"
+format: html
+jupyter: python3
 ---
 
-```{r, echo=FALSE}
-library(dplyr)
-library(ggplot2)
-library(patchwork)
-options(digits = 3)
-theme_set(theme_light())
+```{python}
+#| echo: false
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+from scipy import signal, stats
+from statsmodels.graphics.tsaplots import plot_acf, plot_pacf
+import warnings
+warnings.filterwarnings('ignore')
+
+# Set display options
+np.set_printoptions(precision = 3, suppress = True)
+pd.set_option('display.precision', 3)
+
+# Set plotting style
+sns.set_style("whitegrid")
+plt.rcParams['figure.figsize'] = (10, 6)
 ```
 
 # Spectral Analysis
@@ -188,10 +200,25 @@ $$
 The weighting coefficients for a Daniell kernel with $m = 2$ can be checked using the function `kernel()`. 
 In the output, the indices in `coef[ ]` refer to the time difference from the center of the average at the time $t$.
 
-```{r}
+```{python}
 #| code-fold: false
 
-kernel("daniell", m = 2)
+def daniell_weights(m: int, modified: bool = False):
+    # window length is 2m+1
+    L = 2*m + 1
+    if not modified:
+        w = np.ones(L) / L
+    else:
+        w = np.ones(L)
+        w[0] = w[-1] = 0.5
+        w = w / w.sum()
+    idx = np.arange(-m, m+1)
+    return idx, w
+
+# Daniell kernel m=2
+idx, w = daniell_weights(2, modified=False)
+print("Daniell (m=2) indices:", idx)
+print("Daniell (m=2) weights:", w)
 ```
 
 The modified Daniell kernel is such that the two endpoints in the averaging receive half the weight that the interior points do. 
@@ -205,10 +232,12 @@ $$
 
 List the weighting coefficients:
 
-```{r}
+```{python}
 #| code-fold: false
 
-kernel("modified.daniell", m = 2)
+idxm, wm = daniell_weights(2, modified=True)
+print("Modified Daniell (m=2) indices:", idxm)
+print("Modified Daniell (m=2) weights:", wm)
 ```
 
 Either the Daniell kernel or the modified Daniell kernel can be convoluted (repeated) so that the smoothing is applied again to the smoothed values. 
@@ -220,11 +249,25 @@ $$
 
 The weights for averaging the original data for convoluted Daniell kernels with $m = 2$ in both smooths will be
 
-```{r}
+```{python}
 #| code-fold: false
 
-kernel("daniell", m = c(2, 2))
-kernel("modified.daniell", m = c(2, 2))
+def convolve_kernels(weights_list):
+    w = weights_list[0]
+    for wi in weights_list[1:]:
+        w = np.convolve(w, wi, mode='full')
+    w = w / w.sum()
+    idx = np.arange(-(len(w)//2), len(w)//2 + 1)
+    return idx, w
+
+idx_d, w_d = daniell_weights(2, modified=False)
+idx_m, w_m = daniell_weights(2, modified=True)
+
+idx_cc_d, w_cc_d = convolve_kernels([w_d, w_d])
+idx_cc_m, w_cc_m = convolve_kernels([w_m, w_m])
+
+print("Convolved Daniell (m=[2,2]) weights:", w_cc_d)
+print("Convolved Modified Daniell (m=[2,2]) weights:", w_cc_m)
 ```
 
 The center values are weighted slightly more heavily in the modified Daniell kernel than in the unmodified one.
@@ -235,73 +278,99 @@ When we smooth a periodogram, we are smoothing *across frequencies* rather than 
 
 ## Example: Spectral analysis of the airline passenger data
 
-Recall the airline passenger time series (@fig-airpassangers) that has an increasing trend and strong multiplicative seasonality. 
+Recall the airline passenger time series (see the AirPassengers example in the smoothing chapter) that has an increasing trend and strong multiplicative seasonality. 
 
 The series should be detrended before a spectral analysis. 
 For demonstration purposes, compute periodogram for the raw data and log-transformed and detrended.
 
-```{r}
+```{python}
 #| code-fold: false
+from statsmodels.datasets import get_rdataset
+from numpy.polynomial.polynomial import polyfit, polyval
 
-# Fit a quadratic trend to log-transformed data
-t <- as.vector(time(AirPassengers))
-mod <- lm(log10(AirPassengers) ~ poly(t, degree = 2))
-res <- ts(mod$residuals)
-attributes(res) <- attributes(AirPassengers)
+# Load AirPassengers
+air = get_rdataset('AirPassengers').data
+air['time'] = pd.date_range(start='1949-01-01', periods=len(air), freq='MS')
+air = air.set_index('time')
+y = air['value'].astype(float)
 
-# Compute spectra
-spec_raw <- spec.pgram(AirPassengers, detrend = FALSE, plot = FALSE)
-spec_log_detrend <- spec.pgram(res, detrend = FALSE, plot = FALSE)
+# Fit quadratic trend to log-transformed data
+t = np.arange(len(y))
+ly = np.log10(y.values)
+coefs = np.polyfit(t, ly, deg=2)
+trend = np.polyval(coefs, t)
+res = ly - trend
+
+# Periodograms (cycles per year)
+fs = 12
+f_raw, Pxx_raw = signal.periodogram(y.values, fs=fs, detrend='constant', scaling='density')
+f_res, Pxx_res = signal.periodogram(res, fs=fs, detrend='constant', scaling='density')
 ```
 
 The $x$-axes of the periodograms correspond to $\omega / (2\pi)$ or the number of cycles per the time series period specified in the `ts` object (12 months). 
 If the frequency of 12 was not specified for this time series, the $x$-axes would be different, and the first spectrum peak would correspond to $\approx 0.08$.
 
-@fig-airpassangersFFT B shows that the spectrum of the raw data is dominated by low frequencies (trend). 
-After detrending the data (@fig-airpassangersFFT C), the spectrum at frequency 1 (meaning one cycle per year) is the dominant one.
+Figure @fig-airpassangersFFT shows the spectra. Panel B highlights that the raw series is dominated by low frequencies (trend). After detrending (panel C), the spectrum at frequency 1 (one cycle per year) is dominant.
 
-```{r}
+```{python}
 #| label: fig-airpassangersFFT
-#| fig-cap: "Monthly `AirPassengers` time series, log-transformed and detrended, and the corresponding fast Fourier transforms."
+#| fig-cap: "Monthly AirPassengers time series, log-transformed and detrended, and the corresponding periodograms."
 #| fig-height: 7
 
-pAirPassengers <- forecast::autoplot(AirPassengers, col = "grey50") + 
-    xlab("Year") + 
-    ylab("Airline passengers (thousand)") +
-    ggtitle("Raw series")
-p2 <- data.frame(Spectrum = spec_raw$spec, 
-                 Frequency = spec_raw$freq) %>% 
-    ggplot(aes(x = Frequency, y = Spectrum)) +
-    scale_y_continuous(trans = 'log10') +
-    geom_line() + 
-    ggtitle("")
-p3 <- forecast::autoplot(res, col = "grey50") + 
-    xlab("Year") + 
-    ylab("Airline passengers residuals (lg[thousand])") + 
-    ggtitle("Detrended and log-transformed series")
-p4 <- data.frame(Spectrum = spec_log_detrend$spec, 
-                 Frequency = spec_log_detrend$freq) %>% 
-    ggplot(aes(x = Frequency, y = Spectrum)) +
-    scale_y_continuous(trans = 'log10') +
-    geom_line() + 
-    ggtitle("")
-(pAirPassengers + p2) / (p3 + p4) +
-    plot_annotation(tag_levels = 'A')
+fig, axes = plt.subplots(2, 2, figsize=(12, 8))
+
+# A: Raw series
+axes[0,0].plot(air.index, y, color='grey')
+axes[0,0].set_xlabel('Year')
+axes[0,0].set_ylabel('Airline passengers (thousand)')
+axes[0,0].set_title('Raw series')
+
+# B: Raw spectrum
+axes[0,1].plot(f_raw, Pxx_raw)
+axes[0,1].set_yscale('log')
+axes[0,1].set_xlabel('Frequency (cycles/year)')
+axes[0,1].set_ylabel('Spectrum')
+
+# C: Detrended log series
+axes[1,0].plot(air.index, res, color='grey')
+axes[1,0].set_xlabel('Year')
+axes[1,0].set_ylabel('Residuals (log10 passengers)')
+axes[1,0].set_title('Detrended and log-transformed')
+
+# D: Residual spectrum
+axes[1,1].plot(f_res, Pxx_res)
+axes[1,1].set_yscale('log')
+axes[1,1].set_xlabel('Frequency (cycles/year)')
+axes[1,1].set_ylabel('Spectrum')
+
+plt.tight_layout()
+plt.show()
 ```
 
 Note that the function `spec.pgram()` has the option of removing a simpler (linear) trend and showing the results as a base-R plot. 
-The confidence band in the upper right corner of this plot helps to identify the statistical significance of the peaks (@fig-airpassangersFFTsm).
+Smoothed spectra in Figure @fig-airpassangersFFTsm help assess the prominence of peaks.
 
-```{r}
+```{python}
 #| label: fig-airpassangersFFTsm
-#| fig-cap: "Smoothed periodograms of monthly log-transformed and detrended `AirPassengers` time series."
+#| fig-cap: "Smoothed periodograms of monthly log-transformed and detrended AirPassengers time series."
 #| fig-height: 7
 
-par(mfrow = c(2, 2))
-spec.pgram(res, spans = c(3))
-spec.pgram(res, spans = c(3, 3))
-spec.pgram(res, spans = c(7, 7))
-spec.pgram(res, spans = c(11, 11))
+def smooth_spec(spec, window_sizes):
+    s = spec.copy()
+    for w in window_sizes:
+        k = np.ones(w) / w
+        s = np.convolve(s, k, mode='same')
+    return s
+
+fig, axes = plt.subplots(2, 2, figsize=(12, 8))
+for ax, spans in zip(axes.flat, ([3], [3,3], [7,7], [11,11])):
+    ax.plot(f_res, smooth_spec(Pxx_res, spans))
+    ax.set_yscale('log')
+    ax.set_xlabel('Frequency (cycles/year)')
+    ax.set_ylabel('Spectrum')
+    ax.set_title(f"spans={spans}")
+plt.tight_layout()
+plt.show()
 ```
 
 Another method of testing the reality of a peak is to look at its harmonics. 
@@ -309,13 +378,32 @@ It is extremely unlikely that a true cycle will be shaped perfectly as a sine cu
 For example, in monthly data with annual seasonality (period of 12 months), we often observe peaks at 6, 4, and 3 months.
 This is exactly the pattern that we see in the figures above.
 
-We can also approximate our data with an AR model and then plot the approximating periodogram of the AR model (@fig-airpassangersFFTar).
+We can also approximate our data with an AR model and then plot its spectrum (Figure @fig-airpassangersFFTar).
 
-```{r}
+```{python}
 #| label: fig-airpassangersFFTar
-#| fig-cap: "Periodogram of AR process approximating the monthly log-transformed and detrended `AirPassengers` time series."
+#| fig-cap: "Periodogram of AR process approximating the monthly log-transformed and detrended AirPassengers time series."
 
-spectrum(res, method = "ar")
+from statsmodels.tsa.ar_model import AutoReg
+
+# Fit AR model (order selected modestly)
+ar_order = 12
+ar_mod = AutoReg(res, lags=ar_order, old_names=False).fit()
+phi = ar_mod.params[1:]  # AR coefficients
+sigma2 = ar_mod.sigma2
+
+# Compute AR spectrum via frequency response
+w, h = signal.freqz([1.0], np.r_[1.0, -phi])
+f_cpy = w/(2*np.pi) * fs  # cycles per year
+S_ar = sigma2 / (np.abs(h)**2)
+
+plt.figure(figsize=(6,4))
+plt.plot(f_cpy, S_ar)
+plt.yscale('log')
+plt.xlabel('Frequency (cycles/year)')
+plt.ylabel('AR Spectrum')
+plt.title('AR approximation spectrum')
+plt.show()
 ```
 :::
 
@@ -332,42 +420,74 @@ This method was originally developed for the analysis of unevenly-spaced astrono
 For example, consider a time series `imputeTS::tsNH4` of ammonium (NH$_4$) concentration in a wastewater system (@fig-NH4). 
 This time series contains observations from regular 10-minute intervals, but some of the observations are missing. 
 
-```{r}
+```{python}
 #| label: fig-NH4
-#| fig-cap: "Time series of ammonium concentration in a wastewater system."
+#| fig-cap: "Synthetic unevenly-sampled time series."
 
-forecast::autoplot(imputeTS::tsNH4) +
-    xlab("Day") +
-    ylab(bquote(NH[4]~concentration))
+# Create unevenly sampled time and signal
+rng = np.random.default_rng(0)
+t = np.sort(rng.uniform(0, 10, size=500))
+mask = rng.random(size=t.size) > 0.15  # drop ~15%
+t = t[mask]
+f0 = 1.5  # cycles per unit time
+y = 2*np.sin(2*np.pi*f0*t) + 0.5*rng.normal(size=t.size)
+
+plt.plot(t, y, '.', alpha=0.6)
+plt.xlabel('Time')
+plt.ylabel('Signal')
+plt.title('Unevenly sampled series')
+plt.show()
 ```
 
 Save the data in a format acceptable by the Lomb--Scargle function. 
 
-```{r}
+```{python}
 #| code-fold: false
 
-D <- data.frame(NH4 = as.vector(imputeTS::tsNH4),
-                Time = as.vector(time(imputeTS::tsNH4)))
+# Prepare for Lomb-Scargle (angular frequencies)
+f_grid = np.linspace(0.01, 5.0, 2000)  # cycles per unit time
+w = 2*np.pi*f_grid
+power = signal.lombscargle(t, y - y.mean(), w)
+
+# Normalize
+power = power / power.max()
 ```
 
 If needed, `na.omit(D)` can be used to remove the rows with missing values.
 
-@fig-NH4lombf and @fig-NH4lombp show periodograms calculated based on these data. 
-Note that the function `lomb::lsp()` has arguments adjusting the span of the frequencies and significance level.
+@fig-NH4lombf and @fig-NH4lombp show periodograms calculated based on these data.
+The span of the frequencies (or periods) and significance thresholds can be adjusted via the grid and normalization.
 
-```{r}
+```{python}
 #| label: fig-NH4lombf
-#| fig-cap: "Lomb--Scargle periodograms computed for the unequally-spaced time series of ammonium concentration."
+#| fig-cap: "Lomb--Scargle periodogram (frequency and period views)."
 
-par(mfrow = c(2, 2))
-lomb::lsp(D$NH4, times = D$Time, type = "frequency", alpha = 0.05, main = "")
+fig, axes = plt.subplots(1, 2, figsize=(12,4))
+axes[0].plot(f_grid, power)
+axes[0].set_xlabel('Frequency (cycles/unit)')
+axes[0].set_ylabel('Normalized power')
+
+axes[1].plot(1.0/ f_grid, power)
+axes[1].set_xlabel('Period (units per cycle)')
+axes[1].set_xscale('log')
+axes[1].invert_xaxis()
+plt.tight_layout()
+plt.show()
 ```
 
-```{r}
+```{python}
 #| label: fig-NH4lombp
-#| fig-cap: "Lomb--Scargle periodograms computed for the unequally-spaced time series of ammonium concentration."
+#| fig-cap: "Lomb--Scargle periodogram shown on the period axis (larger is lower frequency)."
 
-lomb::lsp(D$NH4, times = D$Time, type = "period", alpha = 0.05, main = "")
+period = 1.0 / f_grid
+plt.figure(figsize=(8,4))
+plt.plot(period, power)
+plt.xlabel('Period (units per cycle)')
+plt.ylabel('Normalized power')
+plt.xscale('log')
+plt.gca().invert_xaxis()
+plt.tight_layout()
+plt.show()
 ```
 :::
 
@@ -397,93 +517,87 @@ The spectrogram combines information from multiple periodograms: it shows time o
 
 Consider a long time series of the North Atlantic Oscillation (NAO) index obtained from an ensemble of 100 model-constrained NAO reconstructions (@fig-NAO).
 
-```{r}
-NAOdf <- readr::read_csv("data/NAO.csv", skip = 12, show_col_types = FALSE) %>% 
-    rename(NAOproxy = nao_mc_mean) %>% 
-    select(Year, NAOproxy) %>% 
-    arrange(Year)
-NAO <- ts(NAOdf$NAOproxy, start = NAOdf$Year[1])
-spec_raw <- spec.pgram(NAO, detrend = FALSE, plot = FALSE, spans = 3)
+```{python}
+NAOdf = pd.read_csv('data/NAO.csv', skiprows=12)
+NAOdf = NAOdf.rename(columns={'nao_mc_mean':'NAOproxy'})[['Year','NAOproxy']].sort_values('Year')
+Years = NAOdf['Year'].values
+NAO = NAOdf['NAOproxy'].values.astype(float)
 
-# Find the frequency with the max power
-fmax <- spec_raw$freq[which.max(spec_raw$spec)]
+# Periodogram (annual sampling)
+fs_nao = 1.0
+f_nao, Pxx_nao = signal.periodogram(NAO, fs=fs_nao, detrend='constant', scaling='density')
+idx_max = np.nanargmax(Pxx_nao[1:]) + 1
+fmax = f_nao[idx_max]
 ```
 
-```{r}
+```{python}
 #| label: fig-NAO
-#| fig-cap: "North Atlantic Oscillation (NAO) winter index (December, January, and February) calculated as the mean of 100 model-constrained NAO reconstructions, along with its smoothed periodograms. The dashed lines denote the maximal magnitude of the spectrum."
+#| fig-cap: "NAO winter index and its periodogram (dashed lines mark max power)."
 #| fig-height: 7
 
-p1 <- forecast::autoplot(NAO) +
-    xlab("Year") +
-    ylab("NAO")
-p2 <- data.frame(Spectrum = spec_raw$spec, 
-                 Frequency = spec_raw$freq) %>% 
-    ggplot(aes(x = Frequency, y = Spectrum)) +
-    scale_y_continuous(trans = 'log10') +
-    geom_vline(xintercept = fmax, col = "blue", lty = 2) + 
-    geom_line() + 
-    ggtitle("")
-p3 <- data.frame(Spectrum = spec_raw$spec, 
-                 Period = 1/spec_raw$freq) %>% 
-    ggplot(aes(x = Period, y = Spectrum)) +
-    scale_y_continuous(trans = 'log10') +
-    geom_vline(xintercept = 1/fmax, col = "blue", lty = 2) +
-    geom_line() + 
-    ggtitle("")
-p1 / (p2 + p3) + 
-    plot_annotation(tag_levels = 'A')
+fig, axes = plt.subplots(2,1, figsize=(10,7))
+
+axes[0].plot(Years, NAO, color='C0')
+axes[0].set_xlabel('Year')
+axes[0].set_ylabel('NAO')
+
+axes[1].plot(f_nao, Pxx_nao)
+axes[1].axvline(fmax, color='blue', linestyle='--')
+axes[1].axvline(1.0/fmax, color='blue', linestyle='--')
+axes[1].set_yscale('log')
+axes[1].set_xlabel('Frequency (cycles/year)')
+axes[1].set_ylabel('Spectrum')
+
+plt.tight_layout()
+plt.show()
 ```
 
 This is an annual time series, hence the sampling frequency $F_s = 1$. 
-From the global FFT results, the frequency with the maximal power is `r fmax` year$^{-1}$, which is equivalent to the period of about `r round(1/fmax, 1)` years.
+From the global FFT results, the frequency with the maximal power is indicated by the dashed line; its reciprocal gives the period in years.
+
+```{python}
+print(f"Max power frequency: {fmax:.3f} cycles/year; period: {1/fmax:.1f} years")
+```
 We will set the window for the FFT and calculate the spectrogram.
 Note that we can use overlapping windows for a smoother picture.
 
-```{r}
+```{python}
 #| code-fold: false
 
-# Set the window size (years), for applying the FFT in each window
+# Set window size (years)
 window_size = 30
 
-# Compute the spectrogram
-SP <- signal::specgram(x = NAO,
-                       n = window_size,
-                       overlap = window_size/3,
-                       Fs = 1)
+# Compute spectrogram
+f_sg, t_sg, Sxx = signal.spectrogram(NAO, fs=1.0, nperseg=window_size, noverlap=window_size//3, scaling='density', mode='magnitude')
 ```
 
 See the spectrograms in @fig-NAOspect and compare them with the time series plot in @fig-NAO A.
 
-```{r}
+```{python}
 #| label: fig-NAOspect
-#| fig-cap: "Spectrograms for North Atlantic Oscillation (NAO) winter index."
+#| fig-cap: "Spectrograms for NAO winter index."
 
-par(mfrow = c(1, 2))
+fig, axes = plt.subplots(1,2, figsize=(12,4))
 
-# Plot the spectrogram without decorations
-print(SP, main = "A) Raw results")
+# Raw magnitude spectrogram
+im0 = axes[0].pcolormesh(t_sg + Years[0], f_sg, Sxx, shading='gouraud', cmap='viridis')
+axes[0].set_title('A) Raw results')
+axes[0].set_xlabel('Year')
+axes[0].set_ylabel('Frequency (y^-1)')
+plt.colorbar(im0, ax=axes[0])
 
-# Discard phase information
-P <- abs(SP$S)
+# Normalized spectrogram
+P = Sxx.copy()
+P -= P.min()
+P /= (P.max() + 1e-12)
+im1 = axes[1].pcolormesh(t_sg + Years[0], f_sg, P, shading='gouraud', cmap='viridis')
+axes[1].set_title('B) Normalized')
+axes[1].set_xlabel('Year')
+axes[1].set_ylabel('Frequency (y^-1)')
+plt.colorbar(im1, ax=axes[1])
 
-# Normalize the spectrum to the range [0, 1]
-P <- P - min(P)
-P <- P/max(P)
-
-# Extract time
-Years <- time(NAO)[SP$t]
-
-# Plot the spectrogram after processing
-oce::imagep(x = Years,
-            y = SP$f,
-            z = t(P),
-            col = oce::oce.colorsViridis,
-            ylab = expression(Frequency~(y^-1 )),
-            xlab = "Year",
-            main = "B) After normalization and adding colors",
-            drawPalette = TRUE,
-            decimate = FALSE)
+plt.tight_layout()
+plt.show()
 ```
 :::
 
@@ -510,13 +624,22 @@ Popular wavelet functions are Meyer, Morlet, and Mexican hat.
 
 @fig-NAOwv shows the results of using the Morlet wavelet to process the NAO time series.
 
-```{r}
+```{python}
 #| label: fig-NAOwv
-#| fig-cap: "Wavelet analysis of the North Atlantic Oscillation (NAO) winter index."
+#| fig-cap: "Wavelet analysis (Morlet) of the NAO index (optional)."
 #| fig-height: 9
 
-library(dplR)
-wv <- morlet(y1 = NAOdf$NAOproxy, x1 = NAOdf$Year)
-levs <- quantile(wv$Power, probs = c(0, 0.5, 0.75, 0.9, 0.95, 1))
-wavelet.plot(wv, wavelet.levels = levs)
+try:
+    import pywt
+    widths = np.arange(1, 64)
+    cwtmatr, freqs = pywt.cwt(NAO, widths, 'morl')
+    plt.figure(figsize=(10,6))
+    plt.imshow(np.abs(cwtmatr), extent=[Years[0], Years[-1], widths[-1], widths[0]], cmap='viridis', aspect='auto')
+    plt.xlabel('Year')
+    plt.ylabel('Scale (arb)')
+    plt.title('Morlet CWT (magnitude)')
+    plt.colorbar(label='|CWT|')
+    plt.show()
+except Exception as e:
+    print('Wavelet example skipped (pywt not available):', e)
 ```

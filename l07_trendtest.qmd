@@ -1,15 +1,28 @@
 ---
-output: html_document
-editor_options:
-    chunk_output_type: console
+title: "Trend Detection"
+jupyter: python3
+engine: jupyter
+format:
+  html:
+    code-fold: true
 ---
 
-```{r, echo=FALSE}
-library(dplyr)
-library(ggplot2)
-library(patchwork)
-options(digits = 3)
-theme_set(theme_light())
+```{python}
+#| echo: false
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+from statsmodels.tsa.arima_process import ArmaProcess
+from statsmodels.graphics.tsaplots import plot_acf
+from statsmodels.tsa.stattools import adfuller, kpss
+import statsmodels.api as sm
+import scipy.stats as stats
+
+sns.set_theme(style = "whitegrid")
+np.set_printoptions(precision = 3)
+np.random.seed(123)
 ```
 
 # Trend Detection {#sec-trendtest}
@@ -65,23 +78,34 @@ $H_1$: linear trend ($b_1 \neq 0$)
 
 @fig-ar1sim shows a simulated stationary time series $Y_t \sim \mathrm{AR}(1)$ of length 100 (notice the 'burn-in' period in simulations).
 
-```{r}
+```{python}
 #| label: fig-ar1sim
 #| fig-cap: "A simulated stationary AR(1) series of length 100."
 
-set.seed(123)
-Y <- arima.sim(list(order = c(1,0,0), ar = 0.5), n = 100, n.start = 100)
-forecast::autoplot(Y)
+np.random.seed(123)
+ar_params = np.array([1, -0.5])  # AR(1) with phi=0.5
+ma_params = np.array([1])
+ar_process = ArmaProcess(ar_params, ma_params)
+Y = ar_process.generate_sample(nsample = 200, burnin = 100)
+Y = Y[-100:]  # keep last 100
+
+plt.figure(figsize = (10, 4))
+plt.plot(Y, color = "black")
+plt.ylabel("Y")
+plt.xlabel("Time")
+plt.title("Simulated AR(1) series")
+plt.show()
 ```
 
 Apply the $t$-test to this time series $Y_t$:
 
-```{r}
+```{python}
 #| code-fold: false
 
-t <- 1:length(Y)
-mod <- lm(Y ~ t)
-summary(mod)
+t = np.arange(1, len(Y) + 1)
+X = sm.add_constant(t)
+mod = sm.OLS(Y, X).fit()
+mod.summary()
 ```
 
 Type I error (false positives) of this test is inflated due to the dependence effect (the assumption of uncorrelatedness is violated). 
@@ -121,13 +145,14 @@ The method also accommodates both
 * a moderate number of missing observations and 
 * values below the detection limit, as the latter are treated as ties [see details in @Esterby:1996].
 
-To apply the test, use the package `Kendall`. 
-Also, note the statement about bootstrap in the help file for the function `Kendall::MannKendall()`.
+To apply the test, use the package `pymannkendall`. 
 
-```{r}
+```{python}
 #| code-fold: false
 
-Kendall::MannKendall(Y)
+import pymannkendall as mk
+mk_result = mk.original_test(Y)
+mk_result
 ```
 
 This test is still limited to only monotonic trends and independent observations.
@@ -174,13 +199,13 @@ Consider a small sample of mercury (Hg) concentrations in fish tissue [@Lyubchic
 These observations do not constitute a time series; the data were collected in such a way that we can treat the samples as independent.
 @fig-bootHg A shows that the underlying population of Hg concentrations is likely not normally distributed, so we will use bootstrapping to calculate a confidence interval for the mean.
 
-```{r}
+```{python}
 # Mercury concentrations
-Hg <- c(10.159162, 9.190562, 7.776279, 11.417387, 8.494544, 
-        9.948271, 7.865391, 7.412350, 8.112304, 7.541787)
+Hg = np.array([10.159162, 9.190562, 7.776279, 11.417387, 8.494544, 
+               9.948271, 7.865391, 7.412350, 8.112304, 7.541787])
 
 # Set seed for reproducible bootstrapping
-set.seed(123)
+np.random.seed(123)
 
 # Number of bootstrap replications
 B = 1000
@@ -188,46 +213,36 @@ B = 1000
 # Significance level
 alpha = 0.05
 
-# Compute bootstrapped means (option 1)
-xbar_star <- numeric()
-for (b in 1:B) {
-    # bootstrapped sample
-    Hgstar <- sample(Hg, replace = TRUE)
-    # bootstrapped mean
-    xbar_star[b] <- mean(Hgstar)
-}
-
-# Compute bootstrapped means (option 2)
-xbar_star <- sapply(1:B, function(b) mean(sample(Hg, replace = TRUE)))
+# Compute bootstrapped means
+xbar_star = np.array([np.mean(np.random.choice(Hg, size = len(Hg), replace = True)) 
+                      for b in range(B)])
 
 # Bootstrap percentile interval for confidence 1 - alpha
-interval <- quantile(xbar_star, probs = c(alpha/2, 1 - alpha/2))
-interval
+interval = np.quantile(xbar_star, [alpha / 2, 1 - alpha / 2])
+{"lower": interval[0], "upper": interval[1]}
 ```
 
-```{r}
+```{python}
 #| label: fig-bootHg
 #| fig-cap: "Histograms of the original data and bootstrapped means. The dashed lines denote the bootstrap confidence interval for the mean."
 
-p1 <- ggplot(data.frame(x = Hg), aes(x = x)) + 
-    geom_histogram(aes(y = after_stat(density)), 
-                   boundary = floor(min(Hg)), binwidth = 1, 
-                   fill = "grey50") +
-    xlab("Hg (ng/g)") + 
-    ylab("Density") +
-    ggtitle("Hg observations")
-p2 <- ggplot(data.frame(x = xbar_star), aes(x = x)) + 
-    geom_histogram(aes(y = after_stat(density)), bins = 15, fill = "grey50") +
-    geom_vline(xintercept = interval, lty = 2) +
-    xlab("Hg (ng/g)") + 
-    ylab("Density") +
-    ggtitle("Bootstrapped means")
-p1 + p2 +
-    plot_annotation(tag_levels = 'A')
+fig, axes = plt.subplots(1, 2, figsize = (12, 4))
+axes[0].hist(Hg, bins = range(int(np.floor(Hg.min())), int(np.ceil(Hg.max())) + 1), 
+             density = True, color = "gray", alpha = 0.7)
+axes[0].set_xlabel("Hg (ng/g)")
+axes[0].set_ylabel("Density")
+axes[0].set_title("Hg observations")
+axes[1].hist(xbar_star, bins = 15, density = True, color = "gray", alpha = 0.7)
+axes[1].axvline(interval[0], linestyle = "--", color = "black")
+axes[1].axvline(interval[1], linestyle = "--", color = "black")
+axes[1].set_xlabel("Hg (ng/g)")
+axes[1].set_ylabel("Density")
+axes[1].set_title("Bootstrapped means")
+plt.tight_layout(); plt.show()
 ```
 
 The calculated confidence interval can be used in hypothesis testing. 
-Note that the package `boot` provides functions with more options for the calculations.
+Note that Python packages like `scipy.stats.bootstrap` provide functions with more options for the calculations.
 :::
 
 We cannot apply the outlined bootstrapping directly to time series or spatial data because these data are not i.i.d. and resampling will break the order and dependence structure. 
@@ -279,16 +294,10 @@ While taking into account the dependence structure in the data, these tests are 
 $H_0$: no trend  
 $H_1$: linear trend ($t$-test) or monotonic trend (Mann--Kendall test)
 
-Apply the sieve-bootstrapped tests to our time series data, using the package `funtimes`:
-
-```{r}
-#| code-fold: false
-
-funtimes::notrend_test(Y, ar.method = "yw")
-funtimes::notrend_test(Y, test = "MK", ar.method = "yw")
-```
-
-Notice the different $p$-values from the first time we applied the tests without the bootstrap.
+::: {.callout-note}
+The R package `funtimes` implements these sieve-bootstrapped tests. 
+In Python, one would need to implement the sieve bootstrap manually: fit an AR model to the data or residuals, extract and resample the residuals, reconstruct bootstrapped time series, and calculate the test statistic for each bootstrap sample to build the null distribution.
+:::
 
 
 ### Detecting non-monotonic trends {#sec-WAVK}
@@ -333,41 +342,20 @@ Hence, we can consider $\sqrt{n}(\rm{MST}-\rm{MSE})$ instead of $\sqrt{n}(F_n-1)
 1. Developed a data-driven bootstrap procedure to estimate the finite sample properties of the WAVK test under the unknown dependence structure.
 1. Proposed to estimate the optimal size of local windows $k_n$ by employing the nonparametric resampling $m$-out-of-$n$ selection algorithm of @Bickel:etal:1997.
 
-The WAVK test is implemented in the package `funtimes` with the same sieve bootstrap as the $t$-test and Mann--Kendall test. 
+The WAVK test is implemented in the R package `funtimes` with sieve bootstrap. 
 It tests the null hypothesis of no trend vs. the alternative of (non)monotonic trend.
 
-```{r}
-#| code-fold: false
-
-funtimes::notrend_test(Y, test = "WAVK", ar.method = "yw")
-```
-
-Also, the version of the test with the hybrid bootstrap by @Lyubchich:etal:2013:wavk is available. 
-This version allows the user to specify different alternatives.
-
-```{r}
-#| code-fold: false
-
-# The null hypothesis is the same as above, no trend (constant trend)
-funtimes::wavk_test(Y ~ 1, 
-                    factor.length = "adaptive.selection", 
-                    ar.method = "yw", 
-                    out = TRUE)
-
-# The null hypothesis is a quadratic trend
-funtimes::wavk_test(Y ~ poly(t, 2), 
-                    factor.length = "adaptive.selection", 
-                    ar.method = "yw", 
-                    out = TRUE)
-```
-
+::: {.callout-note}
+The WAVK test and its hybrid bootstrap version from @Lyubchich:etal:2013:wavk are available in the R package `funtimes`. 
+For Python users, implementing this test would require: (1) fitting the parametric trend and extracting residuals, (2) fitting an AR model to preserve dependence, (3) grouping residuals into windows and computing the ANOVA-based test statistic, and (4) using bootstrap to estimate the distribution under the null.
 For the application of this test to multiple time series, see @sec-syncparam.
+:::
 
 ::: {.callout-note}
 Statistical test results depend on the alternative hypothesis. 
 Sometimes the null hypothesis cannot be rejected in favor of the alternative hypothesis because the data do not match the specified alternative. 
 For example, there are numerous examples when in Pearson correlation analysis the null hypothesis of independence cannot be rejected in favor of the alternative hypothesis of linear dependence because the underlying nonlinear dependence cannot be described as a linear relationship.
-See [this vignette](https://cran.r-project.org/web/packages/funtimes/vignettes/trendtests.html) describing a few similar cases for the time series. 
+See the `funtimes` package vignette describing a few similar cases for time series. 
 :::
 
 
@@ -420,66 +408,69 @@ Another popular test for unit roots, the *Phillips--Perron test* (PP test), is b
 Simulate a time series $Y_t \sim$ I(2) and apply the rule of thumb approach of taking differences (@fig-YDiff).
 The results in @fig-YDiff show that two differences are enough to remove the trend ($d = 2$).
 
-```{r}
-set.seed(123)
-Z <- rnorm(200)
-Yt <- ts(cumsum(cumsum(Z)))
+```{python}
+np.random.seed(123)
+Z = np.random.normal(size = 200)
+Yt = np.cumsum(np.cumsum(Z))
 ```
 
-```{r}
+```{python}
 #| label: fig-YDiff
 #| fig-cap: "Time series and ACF plots for identifying the order of differences $d$ of the simulated time series."
 #| fig-height: 9
 
 # Apply first-order (non-seasonal) differences
-D1 <- diff(Yt)
+D1 = np.diff(Yt)
 
 # Apply first-order (non-seasonal) differences again
-D2 <- diff(D1)
+D2 = np.diff(D1)
 
-p1 <- forecast::autoplot(Yt) + 
-    ylab("Original") + 
-    ggtitle("Yt")
-p2 <- forecast::ggAcf(Yt) + 
-    ggtitle("Yt")
-p3 <- forecast::autoplot(D1) + 
-    ylab("First differences") + 
-    ggtitle("(1-B)Yt")
-p4 <- forecast::ggAcf(D1) + 
-    ggtitle("(1-B)Yt")
-p5 <- forecast::autoplot(D2) + 
-    ylab("Second differences") + 
-    ggtitle("(1-B)2Yt")
-p6 <- forecast::ggAcf(D2) + 
-    ggtitle("(1-B)2Yt")
-(p1 + p2) / (p3 + p4) / (p5 + p6) +
-    plot_annotation(tag_levels = 'A')
+fig, axes = plt.subplots(3, 2, figsize = (12, 9))
+axes[0, 0].plot(Yt, color = "black")
+axes[0, 0].set_title("Yt")
+axes[0, 0].set_ylabel("Original")
+plot_acf(Yt, ax = axes[0, 1], lags = 40)
+axes[0, 1].set_title("Yt")
+axes[1, 0].plot(D1, color = "black")
+axes[1, 0].set_title("(1-B)Yt")
+axes[1, 0].set_ylabel("First differences")
+plot_acf(D1, ax = axes[1, 1], lags = 40)
+axes[1, 1].set_title("(1-B)Yt")
+axes[2, 0].plot(D2, color = "black")
+axes[2, 0].set_title("(1-B)^2 Yt")
+axes[2, 0].set_ylabel("Second differences")
+plot_acf(D2, ax = axes[2, 1], lags = 40)
+axes[2, 1].set_title("(1-B)^2 Yt")
+plt.tight_layout(); plt.show()
 ```
 
 Now apply the test, potentially several times, to identify the order $d$.
 
-```{r}
+```{python}
 #| code-fold: false
 
-tseries::adf.test(Yt)
+adf_result = adfuller(Yt, regression = "c", autolag = "AIC")
+{"ADF_stat": adf_result[0], "p_value": adf_result[1], "lags_used": adf_result[2]}
 ```
 
 With the high $p$-value, we cannot reject the $H_0$ of a unit root. 
 Apply the test again on the differenced series.
 
-```{r}
+```{python}
 #| code-fold: false
 
-tseries::adf.test(diff(Yt))
+adf_result = adfuller(np.diff(Yt), regression = "c", autolag = "AIC")
+{"ADF_stat": adf_result[0], "p_value": adf_result[1], "lags_used": adf_result[2]}
 ```
 
 Same result. 
 Difference once more and re-apply the test.
 
-```{r}
+```{python}
 #| code-fold: false
 
-tseries::adf.test(diff(Yt, differences = 2))
+adf_result = adfuller(np.diff(Yt, n = 2), regression = "c", autolag = "AIC")
+{"ADF_stat": adf_result[0], "p_value": adf_result[1], "lags_used": adf_result[2]}
 ```
 
 Now, when we are using the twice differenced series $\Delta^2 Y_t=(1-B)^2Y_t$, we can reject the $H_0$ and accept the alternative hypothesis of stationarity. 
@@ -489,35 +480,31 @@ What are the potential problems?
 Multiple testing and alternative model specifications. 
 By model, we mean the regression @eq-DFtest that includes the parameter $\phi_1^*$ that we are testing. 
 Depending on what we know or assume about the process, we may add an intercept or even a parametric trend. 
-In R, it can be done manually or with functions from the package `urca`:
+In Python's `adfuller`, the `regression` parameter controls this: `"n"` (no constant/trend), `"c"` (constant only), `"ct"` (constant and trend), `"ctt"` (constant, linear and quadratic trend).
 
-```{r}
+```{python}
 #| code-fold: false
 
-library(urca)
-ADF <- ur.df(Yt, type = "drift", selectlags = "AIC")
-summary(ADF)
-ADF <- ur.df(diff(Yt), type = "drift", selectlags = "AIC")
-summary(ADF)
-ADF <- ur.df(diff(Yt, differences = 2), type = "drift", selectlags = "AIC")
-summary(ADF)
+# Test with constant and trend
+adf_result = adfuller(Yt, regression = "ct", autolag = "AIC")
+{"ADF_stat": adf_result[0], "p_value": adf_result[1], "lags_used": adf_result[2]}
 ```
 
-From the results above, the inclusion of the intercept (`"drift"`) in the test model did not affect the conclusion. 
-Now try adding a trend (`type = "trend"` adds the intercept automatically).
-
-```{r}
+```{python}
 #| code-fold: false
 
-ADF <- ur.df(Yt, type = "trend", selectlags = "AIC")
-summary(ADF)
-ADF <- ur.df(diff(Yt), type = "trend", selectlags = "AIC")
-summary(ADF)
-ADF <- ur.df(diff(Yt, differences = 2), type = "trend", selectlags = "AIC")
-summary(ADF)
+adf_result = adfuller(np.diff(Yt), regression = "ct", autolag = "AIC")
+{"ADF_stat": adf_result[0], "p_value": adf_result[1], "lags_used": adf_result[2]}
 ```
 
-In this simulated example, misspecification of the testing model did not change our conclusion that $X_t \sim$ I(2), due to the automatic adjusting of the critical values `tau` to `tau2` (model with intercept) and `tau3` (model with trend).
+```{python}
+#| code-fold: false
+
+adf_result = adfuller(np.diff(Yt, n = 2), regression = "ct", autolag = "AIC")
+{"ADF_stat": adf_result[0], "p_value": adf_result[1], "lags_used": adf_result[2]}
+```
+
+In this simulated example, misspecification of the testing model did not change our conclusion that $X_t \sim$ I(2), as the critical values are automatically adjusted for different regression specifications.
 :::
 
 

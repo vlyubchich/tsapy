@@ -1,15 +1,32 @@
 ---
-output: html_document
-editor_options:
-    chunk_output_type: console
+title: "Generalized Autoregressive Conditional Heteroskedasticity (GARCH) Models"
+jupyter: python3
+engine: jupyter
+format:
+    html:
+        code-fold: true
 ---
 
-```{r, echo=FALSE}
-library(dplyr)
-library(ggplot2)
-library(patchwork)
-options(digits = 3)
-theme_set(theme_light())
+```{python}
+#| echo: false
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+from pathlib import Path
+
+from statsmodels.graphics.tsaplots import plot_acf
+from statsmodels.stats.diagnostic import het_arch
+import scipy.stats as stats
+
+from arch import arch_model
+
+sns.set_theme(style = "whitegrid")
+np.set_printoptions(precision = 3)
+np.random.seed(123)
+
+DATA_DIR = Path("data")
 ```
 
 # Generalized Autoregressive Conditional Heteroskedasticity (GARCH) Models {#sec-GARCH}
@@ -70,26 +87,38 @@ Also, log returns have infinite support (from $-\infty$ to $+\infty$) compared t
 
 For an example calculation of log returns, see @fig-CAD.
 
-```{r}
+```{python}
 #| label: fig-CAD
-#| fig-cap: "CAD per USD daily noon exchange rates and log returns, from 2006-02-22 to 2016-02-22 (excluding bank holidays), obtained from [Bank of Canada](https://www.bankofcanada.ca/rates/exchange/daily-exchange-rates-lookup/)."
+#| fig-cap: "CAD per USD daily noon exchange rates and log returns, from 2006-02-22 to 2016-02-22 (excluding bank holidays), obtained from Bank of Canada."
 
-# Load data and calculate log returns
-CAD <- readr::read_csv("data/CAD.csv",
-                       na = "Bank holiday",
-                       skip = 11) %>% 
-    filter(!is.na(USD)) %>% 
-    mutate(lnR = c(NA, diff(log(USD)))) %>% 
-    filter(!is.na(lnR))
+# Robustly read CAD.csv by detecting the header line "Date,USD"
+header_line = None
+with open(DATA_DIR / "CAD.csv", "r", encoding = "utf-8") as f:
+    for i, line in enumerate(f):
+        if line.strip() == "Date,USD":
+            header_line = i
+            break
 
-p1 <- ggplot(CAD, aes(x = Date, y = USD)) + 
-    geom_line() +
-    ylab("CAD per USD")
-p2 <- ggplot(CAD, aes(x = Date, y = lnR)) + 
-    geom_line() +
-    ylab("Log return")
-p1 + p2 +
-    plot_annotation(tag_levels = 'A')
+cad = pd.read_csv(
+    DATA_DIR / "CAD.csv",
+    skiprows = header_line,
+    header = 0,
+    names = ["Date", "USD"],
+    na_values = ["Bank holiday"],
+)
+# Clean and convert types
+cad["Date"] = pd.to_datetime(cad["Date"]).dt.tz_localize(None)
+cad["USD"] = pd.to_numeric(cad["USD"], errors = "coerce")
+cad = cad.dropna(subset = ["USD"]).sort_values("Date")
+cad["lnR"] = np.log(cad["USD"]).diff()
+cad = cad.dropna(subset = ["lnR"]).reset_index(drop = True)
+
+fig, axes = plt.subplots(1, 2, figsize = (12, 4))
+axes[0].plot(cad["Date"], cad["USD"], color = "black")
+axes[0].set_ylabel("CAD per USD")
+axes[1].plot(cad["Date"], cad["lnR"], color = "black")
+axes[1].set_ylabel("Log return")
+plt.tight_layout(); plt.show()
 ```
 
 @Rydberg:2000 summarizes some important *stylized features* of financial return series, which have been repeatedly observed in all kinds of assets including stock prices, interest rates, and foreign exchange rates:
@@ -105,33 +134,33 @@ Both squared returns and absolute returns often exhibit persistent autocorrelati
 
 @fig-CADACF is the simplest check for the presence of ARCH effects: when the time series is not autocorrelated but is autocorrelated if squared.
 
-```{r}
+```{python}
 #| label: fig-CADACF
 #| fig-cap: "ACF of log returns and squared log returns for USD/CAD exchange."
 
-p1 <- forecast::ggAcf(CAD$lnR) +
-    ggtitle("Log returns")
-p2 <- forecast::ggAcf(CAD$lnR^2) +
-    ggtitle(bquote('(Log returns)'^2))
-p1 + p2 +
-    plot_annotation(tag_levels = 'A')
+fig, axes = plt.subplots(1, 2, figsize = (12, 4))
+plot_acf(cad["lnR"], ax = axes[0], lags = 36)
+axes[0].set_title("Log returns")
+plot_acf(np.square(cad["lnR"]), ax = axes[1], lags = 36)
+axes[1].set_title("(Log returns)^2")
+plt.tight_layout(); plt.show()
 ```
 
 For comparison, see @fig-iidACF with similar plots for simulated i.i.d. series.
 
-```{r}
+```{python}
 #| label: fig-iidACF
-#| fig-cap: "ACF of simulated i.i.d. $N(0,1)$ series."
+#| fig-cap: "ACF of simulated i.i.d. N(0,1) series."
 
-set.seed(1)
-iid <- rnorm(nrow(CAD))
+np.random.seed(1)
+iid = np.random.normal(size = cad.shape[0])
 
-p1 <- forecast::ggAcf(iid) +
-    ggtitle("iid")
-p2 <- forecast::ggAcf(iid^2) +
-    ggtitle(bquote('iid'^2))
-p1 + p2 +
-    plot_annotation(tag_levels = 'A')
+fig, axes = plt.subplots(1, 2, figsize = (12, 4))
+plot_acf(iid, ax = axes[0], lags = 36)
+axes[0].set_title("iid")
+plot_acf(np.square(iid), ax = axes[1], lags = 36)
+axes[1].set_title("iid^2")
+plt.tight_layout(); plt.show()
 ```
 
 
@@ -221,22 +250,30 @@ which is asymptotically distributed under the null hypothesis as a $\chi^2$ dist
 We have seen in @fig-CADACF the autocorrelation of squared log returns. 
 Now apply the formal LM test.
 
-```{r}
+```{python}
 #| code-fold: false
 
-m <- 12
-FinTS::ArchTest(CAD$lnR, lags = m)
+m = 12
+lm_stat, lm_pvalue, f_stat, f_pvalue = het_arch(cad["lnR"], nlags = m)
+{"LM_stat": lm_stat, "LM_pvalue": lm_pvalue, "F_stat": f_stat, "F_pvalue": f_pvalue, "lags": m}
 ```
 
 The LM test implemented in the function `FinTS::ArchTest()` detects the presence of ARCH effects (rejects the null hypothesis) when considering `r m` lags. 
 In base R, the same results can be obtained by running the $F$ test as follows:
 
-```{r}
+```{python}
 #| code-fold: false
 
-mat <- embed(CAD$lnR^2, m + 1)
-mod <- lm(mat[,1] ~ mat[,-1])
-anova(mod)
+# Replicate the regression on squared returns (for intuition)
+Y = cad["lnR"].to_numpy() ** 2
+mat = np.column_stack([np.roll(Y, k) for k in range(0, m + 1)])
+mat = mat[m:, :]  # drop first m rows with rolled NaNs
+Y_reg = mat[:, 0]
+X_reg = mat[:, 1:]
+import statsmodels.api as sm
+X_reg_const = sm.add_constant(X_reg)
+ols_res = sm.OLS(Y_reg, X_reg_const).fit()
+ols_res.summary().tables[0]
 ```
 :::
 
@@ -247,14 +284,13 @@ anova(mod)
 Let's estimate a GARCH(1,1) model for these data, using the conditional ML method. 
 Note that `omega` in the results below is denoted $a_0$ in our equations (the intercept in the variance model):
 
-```{r}
+```{python}
 #| code-fold: false
 
-library(fGarch)
-garch11 <- fGarch::garchFit(lnR ~ garch(1, 1), 
-                            data = CAD, trace = FALSE)
-garch11@description <- "---"
-garch11
+# Fit GARCH(1,1) with normal errors
+am = arch_model(cad["lnR"], mean = "constant", vol = "GARCH", p = 1, q = 1, dist = "normal")
+garch11 = am.fit(disp = "off")
+garch11.summary()
 ```
 
 Next, we run diagnostics of the fitted model, i.e., whether the residuals $\varepsilon_{t}$ are white noise and are normally distributed. 
@@ -262,51 +298,66 @@ The code `plot(garch11)` generates scatterplots, histograms, Q-Q plots, and ACF 
 Of course, the analysis can be performed also with separate commands. 
 For example, see the ACFs of the residuals (@fig-garch11ACF).
 
-```{r}
+```{python}
 #| label: fig-garch11QQ
 #| fig-cap: "Selected diagnostics of the GARCH(1,1) model for the USD/CAD log returns."
 
-par(mfrow = c(1, 2))
-plot(garch11, which = c(3, 13))
+resid = garch11.resid
+cond_vol = garch11.conditional_volatility
+std_resid = resid / cond_vol
+
+fig, axes = plt.subplots(1, 2, figsize = (10, 4))
+stats.probplot(std_resid.dropna(), dist = "norm", plot = axes[0])
+axes[0].set_title("QQ-plot (normal)")
+axes[1].hist(std_resid.dropna(), bins = 40, color = "steelblue", alpha = 0.8)
+axes[1].set_title("Histogram of standardized resid")
+plt.tight_layout(); plt.show()
 ```
 
-```{r}
+```{python}
 #| label: fig-garch11ACF
 #| fig-cap: "ACF of residuals from the GARCH(1,1) model for the USD/CAD log returns."
 
-et <- residuals(garch11, standardize = TRUE)
-p1 <- forecast::ggAcf(et) +
-    ggtitle("Residuals")
-p2 <- forecast::ggAcf(et^2) +
-    ggtitle(bquote('Residuals'^2))
-p1 + p2 +
-    plot_annotation(tag_levels = 'A')
+fig, axes = plt.subplots(1, 2, figsize = (12, 4))
+plot_acf(std_resid.dropna(), ax = axes[0], lags = 36)
+axes[0].set_title("Residuals")
+plot_acf(np.square(std_resid.dropna()), ax = axes[1], lags = 36)
+axes[1].set_title("Residuals^2")
+plt.tight_layout(); plt.show()
 ```
 
 Based on the plots, autocorrelations were effectively removed, but the assumption of normality is violated -- @fig-garch11QQ shows heavy and almost symmetric tails in the distribution of GARCH residuals.
 
 To account for the heavy tails, we change the conditional distribution from normal to the standardized Student $t$-distribution (see `?fGarch::std`).
 
-```{r}
+```{python}
 #| code-fold: false
 
-garch11t <- fGarch::garchFit(lnR ~ garch(1, 1),
-                             data = CAD, trace = FALSE, 
-                             cond.dist = "std")
-garch11t@description <- "---"
-garch11t
+# Fit GARCH(1,1) with Student-t errors
+am_t = arch_model(cad["lnR"], mean = "constant", vol = "GARCH", p = 1, q = 1, dist = "t")
+garch11t = am_t.fit(disp = "off")
+garch11t.summary()
 ```
 
 Verify the diagnostics plots in @fig-garch11tQQ.
 
-```{r}
+```{python}
 #| label: fig-garch11tQQ
-#| fig-cap: "Selected diagnostics of the GARCH(1,1) model with the standardized Student-t distribution for the USD/CAD log returns."
-#| fig-height: 7
+#| fig-cap: "Selected diagnostics of the GARCH(1,1) model with standardized Student-t for the USD/CAD log returns."
 
-par(mfrow = c(2, 2))
-plot(garch11t, which = c(3, 13))
-plot(garch11t, which = c(9, 11))
+resid_t = garch11t.resid
+std_resid_t = resid_t / garch11t.conditional_volatility
+
+fig, axes = plt.subplots(2, 2, figsize = (12, 8))
+stats.probplot(std_resid_t.dropna(), dist = "t", sparams = (garch11t.params.get("nu", 8),), plot = axes[0, 0])
+axes[0, 0].set_title("QQ-plot (t)")
+axes[0, 1].hist(std_resid_t.dropna(), bins = 40, color = "steelblue", alpha = 0.8)
+axes[0, 1].set_title("Histogram (std resid)")
+plot_acf(std_resid_t.dropna(), ax = axes[1, 0], lags = 36)
+axes[1, 0].set_title("ACF resid")
+plot_acf(np.square(std_resid_t.dropna()), ax = axes[1, 1], lags = 36)
+axes[1, 1].set_title("ACF resid^2")
+plt.tight_layout(); plt.show()
 ```
 
 Now we can use the model for predictions (@fig-garch11tpred). 
@@ -319,13 +370,20 @@ Alternatively, one can specify the critical values manually with the argument `c
 
 For more details, see `?fGarch::predict`.
 
-```{r}
+```{python}
 #| label: fig-garch11tpred
 #| fig-cap: "Predictions using the GARCH(1,1) model for the USD/CAD log returns."
 
-predict(garch11t, n.ahead = 30, 
-        conf = 0.95,
-        plot = TRUE)
+fcast = garch11t.forecast(horizon = 30, reindex = False)
+mean_fc = fcast.mean.values[-1]
+var_fc = fcast.variance.values[-1]
+
+fig, axes = plt.subplots(1, 2, figsize = (12, 4))
+axes[0].plot(cad["Date"], cad["lnR"], color = "black")
+axes[0].set_title("Log returns")
+axes[1].plot(var_fc, color = "tab:orange")
+axes[1].set_title("Forecasted variance (h=1..30)")
+plt.tight_layout(); plt.show()
 ```
 :::
 
@@ -367,9 +425,9 @@ The joint estimation can be done in R using the function `fGarch::garchFit()` an
 ## Conclusion
 
 Whereas originated in financial analysis, GARCH models are becoming popular in other domains, including environmental science. 
-Note that close alternatives exist, for example, GAMLSS allows modeling different distributional parameters such as mean, scale, skewness, etc.
+Note that alternatives exist for modeling volatility, including stochastic volatility models and regime-switching models.
 
 GARCH effects are tested for and modeled *after* the mean (i.e., trend) and autocorrelations are removed. 
 Standard model selection techniques can be adapted to specify GARCH models.
 
-R packages offering functions for GARCH modeling include (in alphabetic order): `bayesforecast`, `betategarch`, `fGarch` (used here), `garchx`, `rmgarch`, `rugarch`, `tseries`, and more (see, for example, CRAN Task Views on [Empirical Finance](https://cran.r-project.org/web/views/Finance.html)).
+The Python `arch` package (used here) provides comprehensive GARCH family models with various distributions and diagnostic tools.

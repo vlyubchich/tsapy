@@ -1,15 +1,32 @@
 ---
-output: html_document
-editor_options:
-    chunk_output_type: console
+title: "Time Series Regression with Trends"
+jupyter: python3
+engine: jupyter
+format:
+  html:
+    code-fold: true
 ---
 
-```{r, echo=FALSE}
-library(dplyr)
-library(ggplot2)
-library(patchwork)
-options(digits = 3)
-theme_set(theme_light())
+```{python}
+#| echo: false
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+from pathlib import Path
+
+from statsmodels.graphics.tsaplots import plot_acf
+from statsmodels.tsa.stattools import adfuller
+from statsmodels.tsa.vector_ar.vecm import coint_johansen
+import statsmodels.api as sm
+import scipy.stats as stats
+
+sns.set_theme(style = "whitegrid")
+np.set_printoptions(precision = 3)
+np.random.seed(123)
+
+DATA_DIR = Path("data")
 ```
 
 # Time Series Regression with Trends
@@ -35,18 +52,21 @@ You will become familiar with the problem of spurious correlation (regression) a
 Results of statistical analysis (correlation, regression, etc.) are called *spurious* when they are likely driven not by the underlying mechanisms such as the physical relationships between variables, but by matching patterns (often, temporal patterns) of the variables leading to the statistical significance of tested relationships. 
 Such matching patterns include trends, periodic fluctuations (seasonality), and more random patterns like spikes matching in several time series, for example, detected by searching over a large database of time series (a.k.a. cherry picking).
 
-```{r}
+```{python}
 #| label: fig-orig
 #| fig-cap: "Original stationary and independent time series."
 
-set.seed(123)
-T <- 300
-Xt <- ts(rnorm(T))
-Yt <- ts(rnorm(T))
-p1 <- forecast::autoplot(Xt)
-p2 <- forecast::autoplot(Yt)
-p1 + p2 +
-    plot_annotation(tag_levels = 'A')
+np.random.seed(123)
+T = 300
+Xt = np.random.normal(size = T)
+Yt = np.random.normal(size = T)
+
+fig, axes = plt.subplots(1, 2, figsize = (12, 4))
+axes[0].plot(Xt, color = "black")
+axes[0].set_title("Xt")
+axes[1].plot(Yt, color = "black")
+axes[1].set_title("Yt")
+plt.tight_layout(); plt.show()
 ```
 
 @fig-orig shows two series of length $T = 300$ simulated from the standard normal distribution, $N(0,1)$.
@@ -59,10 +79,14 @@ This is the asymptotic property of such a time series (as the sample size increa
 In finite samples, we may observe that a point estimate of the correlation coefficient even for such an ideal series is not exactly zero, but it will be usually not statistically significant. 
 See the results (confidence interval and $p$-value) from the correlation $t$-test below:
 
-```{r}
+```{python}
 #| code-fold: false
 
-cor.test(Xt, Yt)
+corr_coef = np.corrcoef(Xt, Yt)[0, 1]
+n = len(Xt)
+t_stat = corr_coef * np.sqrt((n - 2) / (1 - corr_coef ** 2))
+p_value = 2 * (1 - stats.t.cdf(np.abs(t_stat), n - 2))
+{"correlation": corr_coef, "t_statistic": t_stat, "p_value": p_value}
 ```
 
 Not many time series behave like that in real life -- often we observe some trends. Let's add linear trends to our simulated data, for example, trends going in the same direction but with slopes of different magnitudes. 
@@ -74,26 +98,32 @@ For example, a decrease in the unemployment rate is a positive (good) trend for 
 Contrary, a linear trend in pollutant concentrations with a positive slope (going upward) shows a negative (worsening) tendency for the ecosystem.
 :::
 
-```{r}
+```{python}
 #| label: fig-TSwithTrends
 #| fig-cap: "Time series with trends."
 
-Xt <- Xt + c(1:T)/95
-Yt <- Yt + c(1:T)/50
-p1 <- forecast::autoplot(Xt) +
-    ylim(-2, 8)
-p2 <- forecast::autoplot(Yt) +
-    ylim(-2, 8)
-p1 + p2 +
-    plot_annotation(tag_levels = 'A')
+Xt = Xt + np.arange(1, T + 1) / 95
+Yt = Yt + np.arange(1, T + 1) / 50
+
+fig, axes = plt.subplots(1, 2, figsize = (12, 4))
+axes[0].plot(Xt, color = "black")
+axes[0].set_ylim(-2, 8)
+axes[0].set_title("Xt")
+axes[1].plot(Yt, color = "black")
+axes[1].set_ylim(-2, 8)
+axes[1].set_title("Yt")
+plt.tight_layout(); plt.show()
 ```
 
 After adding trends to each of the time series, the correlation of $X_t$ and $Y_t$ is strong and statistically significant, but this is not necessarily because these series are so strongly related to each other. 
 
-```{r}
+```{python}
 #| code-fold: false
 
-cor.test(Xt, Yt)
+corr_coef = np.corrcoef(Xt, Yt)[0, 1]
+t_stat = corr_coef * np.sqrt((n - 2) / (1 - corr_coef ** 2))
+p_value = 2 * (1 - stats.t.cdf(np.abs(t_stat), n - 2))
+{"correlation": corr_coef, "t_statistic": t_stat, "p_value": p_value}
 ```
 
 Some other factors may be driving the dynamics (trends) of $X_t$ and $Y_t$ in the same direction. 
@@ -132,12 +162,13 @@ After these three approaches, here we consider a special case of cointegration (
 Based on the time series plots (@fig-TSwithTrends), a linear time trend would fit these data, since we see a linear increase of values with time (so we add a linear time effect $t$ in our model). 
 Alternatively, e.g., if we observed parabolic structure, we could include $t+t^2$ or another form of trend.
 
-```{r}
+```{python}
 #| code-fold: false
 
-t <- c(1:T)
-mod_time <- lm(Yt ~ Xt + t)
-summary(mod_time)
+t = np.arange(1, T + 1)
+X_reg = sm.add_constant(np.column_stack([Xt, t]))
+mod_time = sm.OLS(Yt, X_reg).fit()
+mod_time.summary()
 ```
 
 This model looks like this:
@@ -147,7 +178,7 @@ $$
 estimated as:
 \begin{align}
 \widehat{Y}_t &= \hat{\beta}_0 + \hat{\beta}_1X_t + \hat{\beta}_2t,\\
-\widehat{Y}_t &=  0.0008 - 0.0637X_t + 0.0207t.
+\widehat{Y}_t &\approx  0.0008 - 0.0637X_t + 0.0207t.
 \end{align}
 
 In the above model, the (highly statistically significant) time term took over the trend influence, thus, the coefficient for $X$ shows the 'real' relationship between $Y$ and $X$. 
@@ -165,11 +196,11 @@ where $e_{(Y)t}$ and $e_{(X)t}$ are the trend residuals for the series $Y_t$ and
 
 After the trend coefficients $a_0$, $a_1$, $b_0$, and $b_1$ are estimated,
 
-```{r}
+```{python}
 #| code-fold: false
 
-MY <- lm(Yt ~ t)
-MX <- lm(Xt ~ t)
+MY = sm.OLS(Yt, sm.add_constant(t)).fit()
+MX = sm.OLS(Xt, sm.add_constant(t)).fit()
 ```
     
 the smoothed series are
@@ -181,18 +212,18 @@ $$
 \hat{e}_{(Y)t} = Y_t - \widetilde{Y}_t\quad\text{and}\quad \hat{e}_{(X)t} = X_t - \widetilde{X}_t.
 $$
 
-```{r}
+```{python}
 #| label: fig-trendresid
 #| fig-cap: "Residuals from individually estimated linear trends."
 
-p1 <- ggplot2::autoplot(as.ts(MY$resid)) +
-    xlab("t") +
-    ylab("eYt")
-p2 <- ggplot2::autoplot(as.ts(MX$resid)) +
-    xlab("t") +
-    ylab("eXt")
-p1 + p2 +
-    plot_annotation(tag_levels = 'A')
+fig, axes = plt.subplots(1, 2, figsize = (12, 4))
+axes[0].plot(MY.resid, color = "black")
+axes[0].set_xlabel("t")
+axes[0].set_ylabel("eYt")
+axes[1].plot(MX.resid, color = "black")
+axes[1].set_xlabel("t")
+axes[1].set_ylabel("eXt")
+plt.tight_layout(); plt.show()
 ```
 
 Use the residuals in our regression model in place of the original variables:
@@ -200,11 +231,11 @@ $$
 \hat{e}_{(Y)t} = \beta_0 + \beta_1\hat{e}_{(X)t} + \epsilon_t.
 $$
 
-```{r}
+```{python}
 #| code-fold: false
 
-mod_devTrend <- lm(MY$residuals ~ MX$residuals)
-summary(mod_devTrend)
+mod_devTrend = sm.OLS(MY.resid, sm.add_constant(MX.resid)).fit()
+mod_devTrend.summary()
 ```
 
 We got the result (the relationship between the variables is not statistically significant) similar to running the model incorporating time trends in @sec-incorporateTime. 
@@ -226,23 +257,25 @@ After differencing, the series should look stationary.
 
 The first-order differences for our series (@fig-TSdiffed) can be calculated as follows:
 
-```{r}
+```{python}
 #| code-fold: false
 
-D1X <- diff(Xt)
-D1Y <- diff(Yt)
+D1X = np.diff(Xt)
+D1Y = np.diff(Yt)
 ```
 
-```{r}
+```{python}
 #| label: fig-TSdiffed
 #| fig-cap: "First-order differences of the time series."
 
-p1 <- ggplot2::autoplot(D1Y) +
-    xlab("t")
-p2 <- ggplot2::autoplot(D1X) +
-    xlab("t")
-p1 + p2 +
-    plot_annotation(tag_levels = 'A')
+fig, axes = plt.subplots(1, 2, figsize = (12, 4))
+axes[0].plot(D1Y, color = "black")
+axes[0].set_xlabel("t")
+axes[0].set_title("D1Y")
+axes[1].plot(D1X, color = "black")
+axes[1].set_xlabel("t")
+axes[1].set_title("D1X")
+plt.tight_layout(); plt.show()
 ```
 
 The series of first-order differences look stationary (@fig-TSdiffed). 
@@ -251,11 +284,11 @@ $$
 \Delta Y_t = \beta_0 + \beta_1 \Delta X_t + \epsilon_t.
 $$
 
-```{r}
+```{python}
 #| code-fold: false
 
-mod_diff <- lm(D1Y ~ D1X)
-summary(mod_diff)
+mod_diff = sm.OLS(D1Y, sm.add_constant(D1X)).fit()
+mod_diff.summary()
 ```
 
 As expected (since the original series $X_t$ and $Y_t$, before adding the trend, were uncorrelated), the coefficient $\beta_1$ and the whole regression model are not statistically significant.
@@ -269,11 +302,11 @@ $$
 Y_t = \beta_0 + \beta_1X_t + \epsilon_t.
 $$
 
-```{r}
+```{python}
 #| code-fold: false
 
-badModel <- lm(Yt ~ Xt)
-summary(badModel)
+badModel = sm.OLS(Yt, sm.add_constant(Xt)).fit()
+badModel.summary()
 ```
 
 The bad model shows spurious statistically significant effects, which are not true.
@@ -289,18 +322,21 @@ Let's use the above methods for regressing the time series of dishwasher shipmen
 
 First, look at the time series plots of the raw data (@fig-TSdish).
 
-```{r}
+```{python}
 #| label: fig-TSdish
 #| fig-cap: "Time series plots of the dishwasher shipments (DISH) and residential investments (RES)."
 
-D <- read.delim("data/dish.txt") %>% 
-    rename(Year = YEAR)
-p1 <- ggplot(D, aes(x = Year, y = DISH)) + 
-    geom_line()
-p2 <- ggplot(D, aes(x = Year, y = RES)) + 
-    geom_line()
-p1 + p2 + 
-    plot_annotation(tag_levels = 'A')
+D = pd.read_csv(DATA_DIR / "dish.txt", sep = "\t")
+D = D.rename(columns = {"YEAR": "Year"})
+
+fig, axes = plt.subplots(1, 2, figsize = (12, 4))
+axes[0].plot(D["Year"], D["DISH"], color = "black")
+axes[0].set_xlabel("Year")
+axes[0].set_ylabel("DISH")
+axes[1].plot(D["Year"], D["RES"], color = "black")
+axes[1].set_xlabel("Year")
+axes[1].set_ylabel("RES")
+plt.tight_layout(); plt.show()
 ```
 
 **Incorporate time effects**
@@ -311,36 +347,46 @@ DISH_t = \beta_0 + \beta_1 RES_t + \beta_2 Year + \epsilon_t;
 $${#eq-dishtimetrend}
 see the residual diagnostics below and in @fig-dishtimetrend. 
 
-```{r}
+```{python}
 #| code-fold: false
 
-M_time <- lm(DISH ~ RES + Year, data = D)
-summary(M_time)
+X_dish = sm.add_constant(D[["RES", "Year"]])
+M_time = sm.OLS(D["DISH"], X_dish).fit()
+M_time.summary()
 ```
 
-```{r}
+```{python}
 #| code-fold: false
 
-shapiro.test(M_time$residuals)
-lawstat::runs.test(M_time$residuals, plot.it = FALSE)
+# Shapiro-Wilk test for normality
+sw_stat, sw_pval = stats.shapiro(M_time.resid)
+{"Shapiro_Wilk_stat": sw_stat, "Shapiro_Wilk_pvalue": sw_pval}
 ```
 
-```{r}
+```{python}
+#| code-fold: false
+
+# Runs test for independence (simplified implementation)
+from statsmodels.sandbox.stats.runs import runstest_1samp
+runs_stat, runs_pval = runstest_1samp(M_time.resid, correction = False)
+{"Runs_test_stat": runs_stat, "Runs_test_pvalue": runs_pval}
+```
+
+```{python}
 #| label: fig-dishtimetrend
-#| fig-cap: "Diagnostics plots for residuals from @eq-dishtimetrend."
+#| fig-cap: "Diagnostics plots for residuals from equation dishtimetrend."
 #| fig-height: 3
 
-p1 <- ggplot(D, aes(x = Year, y = M_time$residuals)) + 
-    geom_line() + 
-    geom_hline(yintercept = 0, lty = 2, col = 4) + 
-    ylab("Residuals")
-p2 <- forecast::ggAcf(M_time$residuals) +
-    ggtitle("") +
-    xlab("Lag (years)")
-p3 <- ggpubr::ggqqplot(M_time$residuals) + 
-    xlab("Standard normal quantiles")
-p1 + p2 + p3 +
-    plot_annotation(tag_levels = 'A')
+fig, axes = plt.subplots(1, 3, figsize = (12, 3))
+axes[0].plot(D["Year"], M_time.resid, color = "black")
+axes[0].axhline(0, linestyle = "--", color = "blue")
+axes[0].set_xlabel("Year")
+axes[0].set_ylabel("Residuals")
+plot_acf(M_time.resid, ax = axes[1], lags = 15)
+axes[1].set_xlabel("Lag (years)")
+stats.probplot(M_time.resid, dist = "norm", plot = axes[2])
+axes[2].set_xlabel("Standard normal quantiles")
+plt.tight_layout(); plt.show()
 ```
 
 **Use differenced time series**
@@ -351,55 +397,66 @@ $$
 $${#eq-dishdiff}
 see the residual diagnostics below and in @fig-dishdiff. 
 
-```{r}
+```{python}
 #| code-fold: false
 
-D_DISH <- diff(D$DISH)
-D_RES <- diff(D$RES)
-M_diff <- lm(D_DISH ~ D_RES)
-summary(M_diff)
+D_DISH = np.diff(D["DISH"])
+D_RES = np.diff(D["RES"])
+M_diff = sm.OLS(D_DISH, sm.add_constant(D_RES)).fit()
+M_diff.summary()
 ```
 
-```{r}
+```{python}
 #| label: fig-TSdishdiff
 #| fig-cap: "Time differences of dishwasher shipments and residential investments, and a scatterplot for assessing pairwise relationships."
 #| fig-height: 3
 
-p1 <- ggplot(D[-1,], aes(x = Year, y = D_DISH)) + 
-    geom_line() + 
-    geom_hline(yintercept = 0, lty = 2, col = 4)
-p2 <- ggplot(D[-1,], aes(x = Year, y = D_RES)) + 
-    geom_line() + 
-    geom_hline(yintercept = 0, lty = 2, col = 4)
-p3 <- ggplot(data.frame(D_DISH, D_RES), aes(y = D_DISH, x = D_RES)) +
-    geom_point()
-p1 + p2 + p3 +
-    plot_annotation(tag_levels = 'A')
+fig, axes = plt.subplots(1, 3, figsize = (12, 3))
+axes[0].plot(D["Year"].iloc[1:], D_DISH, color = "black")
+axes[0].axhline(0, linestyle = "--", color = "blue")
+axes[0].set_xlabel("Year")
+axes[0].set_ylabel("D_DISH")
+axes[1].plot(D["Year"].iloc[1:], D_RES, color = "black")
+axes[1].axhline(0, linestyle = "--", color = "blue")
+axes[1].set_xlabel("Year")
+axes[1].set_ylabel("D_RES")
+axes[2].scatter(D_RES, D_DISH, color = "black", s = 20)
+axes[2].set_xlabel("D_RES")
+axes[2].set_ylabel("D_DISH")
+plt.tight_layout(); plt.show()
 ```
 
-```{r}
+```{python}
 #| code-fold: false
 
-shapiro.test(M_diff$residuals)
-lawstat::runs.test(M_diff$residuals, plot.it = FALSE)
+# Shapiro-Wilk test for normality
+sw_stat, sw_pval = stats.shapiro(M_diff.resid)
+{"Shapiro_Wilk_stat": sw_stat, "Shapiro_Wilk_pvalue": sw_pval}
 ```
 
-```{r}
+```{python}
+#| code-fold: false
+
+# Runs test for independence
+runs_stat, runs_pval = runstest_1samp(M_diff.resid, correction = False)
+{"Runs_test_stat": runs_stat, "Runs_test_pvalue": runs_pval}
+```
+
+```{python}
 #| label: fig-dishdiff
-#| fig-cap: "Diagnostics plots for residuals from @eq-dishdiff."
+#| fig-cap: "Diagnostics plots for residuals from equation dishdiff."
 #| fig-height: 3
 
-p1 <- ggplot(D[-1,], aes(x = Year, y = M_diff$residuals)) + 
-    geom_line() + 
-    geom_hline(yintercept = 0, lty = 2, col = 4) + 
-    ylab("Residuals")
-p2 <- forecast::ggAcf(M_diff$residuals) +
-    ggtitle("") +
-    xlab("Lag (years)")
-p3 <- ggpubr::ggqqplot(M_diff$residuals) + 
-    xlab("Standard normal quantiles")
-p1 + p2 + p3 +
-    plot_annotation(tag_levels = 'A')
+fig, axes = plt.subplots(1, 3, figsize = (12, 3))
+axes[0].plot(D["Year"].iloc[1:], M_diff.resid, color = "black")
+axes[0].axhline(0, linestyle = "--", color = "blue")
+axes[0].set_xlabel("Year")
+axes[0].set_ylabel("Residuals")
+plot_acf(M_diff.resid, ax = axes[1], lags = 15)
+axes[1].set_xlabel("Lag (years)")
+stats.probplot(M_diff.resid, dist = "norm", plot = axes[2])
+axes[2].set_xlabel("Standard normal quantiles")
+plt.tight_layout(); plt.show()
 ```
 :::
 
@@ -443,39 +500,68 @@ Thus, if the variables are cointegrated and the cointegration vector is known, t
 
 ## Example: Error correction model for simulated data
 
-```{r}
+```{python}
 #| echo: false
 
-set.seed(1)
-e1 <- rnorm(250, mean = 0, sd = 0.5)
-e2 <- rnorm(250, mean = 0, sd = 0.5)
-u.ar3 <- arima.sim(model =  list(ar = c(0.6, -0.2, 0.1)), n = 250, innov = e1)
-Xt <- ts(cumsum(e2))
-Yt <- u.ar3 + 0.5*Xt
-Wt <- cumsum(rnorm(250))
+# Simulate cointegrated series
+np.random.seed(1)
+e1 = np.random.normal(0, 0.5, 250)
+e2 = np.random.normal(0, 0.5, 250)
+
+# Create AR(3) process for u
+from statsmodels.tsa.arima_process import ArmaProcess
+ar_params = np.array([1, -0.6, 0.2, -0.1])
+ma_params = np.array([1])
+ar_process = ArmaProcess(ar_params, ma_params)
+u_ar3 = ar_process.generate_sample(nsample = 250, scale = 0.5)
+
+Xt_sim = np.cumsum(e2)
+Yt_sim = u_ar3 + 0.5 * Xt_sim
+Wt_sim = np.cumsum(np.random.normal(size = 250))
 ```
 
 Demonstrate the analysis using simulated time series (@fig-XYi1).
 
-```{r}
+```{python}
 #| label: fig-XYi1
 #| fig-cap: "Simulated I(1) time series."
 
-p1 <- ggplot2::autoplot(Xt)
-p2 <- ggplot2::autoplot(Yt)
-p1 + p2 +
-    plot_annotation(tag_levels = 'A')
+fig, axes = plt.subplots(1, 2, figsize = (12, 4))
+axes[0].plot(Xt_sim, color = "black")
+axes[0].set_title("Xt")
+axes[1].plot(Yt_sim, color = "black")
+axes[1].set_title("Yt")
+plt.tight_layout(); plt.show()
 ```
 
-Apply unit-root test to check the integration order of each series, using the R package `tseries`:
+Apply unit-root test to check the integration order of each series:
 
-```{r}
+```{python}
 #| code-fold: false
 
-tseries::adf.test(Xt)
-tseries::adf.test(diff(Xt))
-tseries::adf.test(Yt)
-tseries::adf.test(diff(Yt))
+adf_Xt = adfuller(Xt_sim, regression = "c", autolag = "AIC")
+{"X_ADF_stat": adf_Xt[0], "X_pvalue": adf_Xt[1]}
+```
+
+```{python}
+#| code-fold: false
+
+adf_dXt = adfuller(np.diff(Xt_sim), regression = "c", autolag = "AIC")
+{"dX_ADF_stat": adf_dXt[0], "dX_pvalue": adf_dXt[1]}
+```
+
+```{python}
+#| code-fold: false
+
+adf_Yt = adfuller(Yt_sim, regression = "c", autolag = "AIC")
+{"Y_ADF_stat": adf_Yt[0], "Y_pvalue": adf_Yt[1]}
+```
+
+```{python}
+#| code-fold: false
+
+adf_dYt = adfuller(np.diff(Yt_sim), regression = "c", autolag = "AIC")
+{"dY_ADF_stat": adf_dYt[0], "dY_pvalue": adf_dYt[1]}
 ```
 
 With the confidence of 95%, the ADF test results show that each of the time series, $X_t$ and $Y_t$, are I(1). 
@@ -487,62 +573,62 @@ Y_t = a + bX_t + u_t.
 $${#eq-longr}
 The vector $[1, -b]$ is the cointegration vector.
 
-```{r}
+```{python}
 #| code-fold: false
 
-Ut <- lm(Yt ~ Xt)$residuals
-tseries::adf.test(Ut)
+longrun_model = sm.OLS(Yt_sim, sm.add_constant(Xt_sim)).fit()
+Ut_sim = longrun_model.resid
+adf_Ut = adfuller(Ut_sim, regression = "c", autolag = "AIC")
+{"U_ADF_stat": adf_Ut[0], "U_pvalue": adf_Ut[1]}
 ```
 
 While each of the time series $X_t$ and $Y_t$ is I(1), the resulting residual series $u_t \sim \mathrm{I}(0)$, thus we conclude, $X_t$ and $Y_t$ are cointegrated.
 
-Apply a simple error correction model (with $n_X = n_Y = 1$), using the R package `dynlm` or just specify lags using the package `dplyr`:
+Apply a simple error correction model (with $n_X = n_Y = 1$):
 
-```{r}
+```{python}
 #| code-fold: false
 
-# Error correction term
-ect <- Ut[-length(Ut)]
+# Error correction term (lagged)
+ect = Ut_sim[:-1]
 
 # Differenced series
-dy <- diff(Yt)
-dx <- diff(Xt)
+dy = np.diff(Yt_sim)
+dx = np.diff(Xt_sim)
+
+# Lagged differences
+dy_lag1 = dy[:-1]
+dx_lag1 = dx[:-1]
+
+# Align all series (we need t-1 lags, so drop first observation of dy and dx)
+dy_ecm = dy[1:]
+dx_ecm = dx[1:]
+ect_ecm = ect[1:]
+dy_lag1_ecm = dy_lag1
+dx_lag1_ecm = dx_lag1
+
+# Fit ECM
+X_ecm = sm.add_constant(np.column_stack([ect_ecm, dy_lag1_ecm, dx_lag1_ecm]))
+ecm1 = sm.OLS(dy_ecm, X_ecm).fit()
+ecm1.summary()
 ```
 
-Model using `dynlm::dynlm()`:
- 
-```{r}
-#| code-fold: false
-
-library(dynlm)
-ecmdat1 <- cbind(dy, dx, ect)
-ecm1 <- dynlm(dy ~ L(ect, 1) + L(dy, 1) + L(dx, 1), data = ecmdat1)
-summary(ecm1)
-```
-
-Model using `lm()` and `dplyr::lag()`:
-
-```{r}
-#| code-fold: false
-
-ecm2 <- lm(dy ~ dplyr::lag(ect, 1) + 
-               dplyr::lag(as.vector(dy), 1) + 
-               dplyr::lag(as.vector(dx), 1))
-summary(ecm2)
-```
-
-There is also the R package `ecm`, but it uses a modified formulation of the model, see details for the function `ecm::ecm()`.
+::: {.callout-note}
+The R package `ecm` provides functions with a modified formulation of the model; Python users can implement ECM using standard OLS with properly lagged and differenced variables as shown above.
+:::
 :::
 
 In the example above, the time series were simulated as cointegrated. 
 Below is an example of another I(1) process $W_t$ but with a stochastic trend different from that of $X_t$. 
 In this case, the linear combination of individually integrated $W_t$ and $X_t$ does not produce a stationary time series, thus, $W_t$ and $X_t$ are not cointegrated.
 
-```{r}
+```{python}
 #| code-fold: false
 
-U2 <- lm(Wt ~ Xt)$residuals
-tseries::adf.test(U2)
+U2_model = sm.OLS(Wt_sim, sm.add_constant(Xt_sim)).fit()
+U2 = U2_model.resid
+adf_U2 = adfuller(U2, regression = "c", autolag = "AIC")
+{"U2_ADF_stat": adf_U2[0], "U2_pvalue": adf_U2[1]}
 ```
 
 
@@ -552,13 +638,14 @@ The Johansen test allows for more than one cointegrating relationship.
 The null hypothesis for the trace test is that the number of cointegration vectors is $r<k$, vs. the alternative that $r=k$. 
 The testing proceeds sequentially for $k=1,2,\dots$; and the first non-rejection of the null hypothesis is taken as an estimate of $r$.
 
-Using the R package `urca`:
-```{r}
+Using Python's `statsmodels`:
+
+```{python}
 #| code-fold: false
 
-library(urca)
-vecm <- ca.jo(cbind(Yt, Xt, Wt))
-summary(vecm)
+data_johansen = np.column_stack([Yt_sim, Xt_sim, Wt_sim])
+johansen_result = coint_johansen(data_johansen, det_order = 0, k_ar_diff = 1)
+{"trace_stat": johansen_result.lr1, "critical_values_90_95_99": johansen_result.cvt}
 ```
 
 If two time series are cointegrated, then the usual regression in @eq-longr is the so-called long-run equilibrium relation or attractor, i.e., the relationship between $X_t$ and $Y_t$ can be explained by @eq-longr in a long run. 

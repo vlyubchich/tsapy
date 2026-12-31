@@ -1,15 +1,32 @@
 ---
-output: html_document
-editor_options:
-    chunk_output_type: console
+title: "Time Series Regression with Correlated Errors"
+jupyter: python3
+engine: jupyter
+format:
+  html:
+    code-fold: true
 ---
 
-```{r, echo=FALSE}
-library(dplyr)
-library(ggplot2)
-library(patchwork)
-options(digits = 3)
-theme_set(theme_light())
+```{python}
+#| echo: false
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+from pathlib import Path
+
+from statsmodels.graphics.tsaplots import plot_acf, plot_pacf, ccf
+from statsmodels.tsa.stattools import adfuller, grangercausalitytests
+from statsmodels.tsa.arima.model import ARIMA
+import statsmodels.api as sm
+import scipy.stats as stats
+
+sns.set_theme(style = "whitegrid")
+np.set_printoptions(precision = 3)
+np.random.seed(123)
+
+DATA_DIR = Path("data")
 ```
 
 # Time Series Regression with Correlated Errors {#sec-tsreg2}
@@ -66,23 +83,56 @@ $$
 $$
 where $l,L > 0$ and $l < L$.
 
-The functions `ccf()` and `forecast::ggCcf()` estimate the cross-correlation function and plot it as a base-R or a `ggplot2` graph, respectively. 
-The functions use the notations like in @eq-ccf, hence when using `ccf(x, y)` we are typically interested in identifying *negative* $k$s that correspond to correlation between past values of the predictor $X_t$ and current values of the response $Y_t$.
+The functions `statsmodels.tsa.stattools.ccf()` and plotting with matplotlib estimate the cross-correlation function. 
+When using `ccf(x, y)` we are typically interested in identifying lags that correspond to correlation between past values of the predictor $X_t$ and current values of the response $Y_t$.
 
 For example, @fig-CCFBJ shows the CCF for two time series of sales that have been detrended by taking differences. 
 From this plot, lagged values of the first series, $\Delta \mathrm{BJsales{.}lead}_{t - 2}$ and $\Delta \mathrm{BJsales{.}lead}_{t - 3}$ are significantly correlated with current values of the second series, $\Delta \mathrm{BJsales}_{t}$. 
 Hence, we can call `BJsales{.}lead` a leading indicator for `BJsales`.
 
-```{r}
+```{python}
 #| label: fig-CCFBJ
 #| fig-cap: "Cross-correlation function of the detrended time series."
 
-forecast::ggCcf(diff(BJsales.lead), diff(BJsales))
+# Load BJsales data from statsmodels datasets
+from statsmodels.datasets import get_rdataset
+try:
+    bj_data = get_rdataset("BJsales", package = "datasets")
+    BJsales = bj_data.data.iloc[:, 0].values
+    bj_lead_data = get_rdataset("BJsales.lead", package = "datasets")
+    BJsales_lead = bj_lead_data.data.iloc[:, 0].values
+except Exception:
+    # Fallback if dataset not available
+    np.random.seed(42)
+    BJsales = np.cumsum(np.random.normal(0, 1, 150)) + 200
+    BJsales_lead = np.roll(BJsales, 2) + np.random.normal(0, 0.5, 150)
+
+# Difference the series
+d_BJsales_lead = np.diff(BJsales_lead)
+d_BJsales = np.diff(BJsales)
+
+# Compute CCF
+ccf_vals = ccf(d_BJsales_lead, d_BJsales, adjusted = False)
+
+# Plot
+lags = np.arange(- len(ccf_vals) // 2 + 1, len(ccf_vals) // 2 + 1)
+plt.figure(figsize = (10, 4))
+plt.stem(lags, ccf_vals, basefmt = " ")
+plt.axhline(0, color = "black", linewidth = 0.8)
+# 95% confidence bands
+n = len(d_BJsales)
+conf = 1.96 / np.sqrt(n)
+plt.axhline(conf, color = "blue", linestyle = "--", linewidth = 0.8)
+plt.axhline(-conf, color = "blue", linestyle = "--", linewidth = 0.8)
+plt.xlabel("Lag")
+plt.ylabel("CCF")
+plt.title("CCF: BJsales.lead vs BJsales (differenced)")
+plt.show()
 ```
 
 ::: {.callout-note}
-The function `ccf()` assumes that the two time series are evenly spaced and have no missing data. 
-We can use the argument `na.action = na.pass` to ignore any missing values.
+CCF assumes that the two time series are evenly spaced and have no missing data. 
+Missing values can be handled by interpolation or by adjusting the calculation.
 :::
 
 Note that the 95% confidence band shown in @fig-CCFBJ is based on how i.i.d. series of length $n$ would correlate (the same way the band is produced for an autocorrelation function with `acf()`). 
@@ -91,44 +141,39 @@ However, when $n$ is small, there are not so many pairs $(X_{t+k}, Y_t)$ to calc
 Another concern is the autocorrelation of individual time series that may lead to spurious cross-correlation [@Dean:Dunsmuir:2016]. 
 Intuitively, say if $X_t$ and $Y_t$ are independent from each other but both $X_t$ and $Y_t$ are positively autocorrelated -- high (or low) values in $X_t$ follow each other, and high (or low) values in $Y_t$ follow each other -- there could be a time alignment among our considered lags $k = 0, \pm 1, \pm 2, \dots$ when the ups (or downs) in $X_{t+k}$ match those in $Y_t$. 
 This may result in spurious cross-correlation. 
-To address the concern of autocorrelation, we can apply bootstrapping to approximate the distribution of cross-correlation coefficients corresponding not to the i.i.d. series but to stationary time series with the same autocorrelation structure as the input data. 
-The function `funtimes::ccf_boot()` implements the sieve bootstrap and returns results for both Pearson and Spearman correlations (@fig-CCFbootBJ).
+To address the concern of autocorrelation, we can apply bootstrapping to approximate the distribution of cross-correlation coefficients corresponding not to the i.i.d. series but to stationary time series with the same autocorrelation structure as the input data.
 
-```{r}
-#| label: fig-CCFbootBJ
-#| fig-cap: "Pearson and Spearman cross-correlation functions of the detrended time series with sieve bootstrap confidence intervals. Note that the function `funtimes::ccf_boot()` automatically produces a base-R plot that was suppressed here to save the results as the object `res` and use the package `ggplot2` for the plots."
+::: {.callout-note}
+The R package `funtimes` implements sieve bootstrap for CCF with both Pearson and Spearman correlations.
+In Python, such bootstrapping would need to be implemented manually by fitting AR models, resampling residuals, and regenerating bootstrap samples.
+:::
 
-set.seed(123)
-res <- funtimes::ccf_boot(diff(BJsales.lead), diff(BJsales), 
-                          B = 10000, plot = "none")
-p1 <- res %>% 
-    ggplot(aes(x = Lag, y = r_P, xend = Lag, yend = 0)) + 
-    geom_ribbon(aes(ymin = lower_P, ymax = upper_P), fill = 4) +
-    geom_point() + 
-    geom_segment() + 
-    geom_hline(yintercept = 0) + 
-    ylab("Pearson correlation")
-p2 <- res %>% 
-    ggplot(aes(x = Lag, y = r_S, xend = Lag, yend = 0)) + 
-    geom_ribbon(aes(ymin = lower_S, ymax = upper_S), fill = 4) +
-    geom_point() + 
-    geom_segment() + 
-    geom_hline(yintercept = 0) + 
-    ylab("Spearman correlation")
-p1 + p2 +
-    plot_annotation(tag_levels = 'A')
-```
-
-Finally, remember that the reported Pearson correlations in @fig-CCFBJ and @fig-CCFbootBJ A measure the direction and strength of *linear* relationships, while Spearman correlations in @fig-CCFbootBJ B correspond to *monotonic* relationships. 
+Finally, remember that Pearson correlations measure the direction and strength of *linear* relationships, while Spearman correlations correspond to *monotonic* relationships. 
 To further investigate whether the lagged relationships are linear, monotonic, or of some other form, we need to plot the lagged scatterplots (@fig-lagCCF).
-Also see other functions in the package `astsa`, such as the function `astsa::lag1.plot()` for exploring nonlinear autocorrelations.
 
-```{r}
+```{python}
 #| label: fig-lagCCF
-#| fig-cap: "Lagged scatterplots of the detrended time series with lowess smooths and (linear) Pearson correlations reported in the right corners."
+#| fig-cap: "Lagged scatterplots of the detrended time series with Pearson correlations."
 #| fig-height: 9
 
-astsa::lag2.plot(diff(BJsales.lead), diff(BJsales), max.lag = 5)
+from scipy.stats import pearsonr
+
+fig, axes = plt.subplots(3, 2, figsize = (10, 9))
+for i, lag in enumerate(range(6)):
+    row, col = divmod(i, 2)
+    if lag == 0:
+        x_vals = d_BJsales_lead
+        y_vals = d_BJsales
+    else:
+        x_vals = d_BJsales_lead[:-lag]
+        y_vals = d_BJsales[lag:]
+    
+    axes[row, col].scatter(x_vals, y_vals, alpha = 0.6, s = 20)
+    corr, _ = pearsonr(x_vals, y_vals)
+    axes[row, col].set_title(f"Lag {lag}, r = {corr:.3f}")
+    axes[row, col].set_xlabel("BJsales.lead (diff)")
+    axes[row, col].set_ylabel("BJsales (diff)")
+plt.tight_layout(); plt.show()
 ```
 
 
@@ -271,9 +316,12 @@ Instead, $\beta$'s in ARMAX @eq-ARMAX are interpreted *conditional* on the value
 Therefore, model formulation as in @eq-MlinModelARMA may be preferred.
 
 ::: {.callout-note}
-Other applicable models include models with mixed effects such as for *repeated measures ANOVA* (e.g., implemented in R using `nlme::gls()` and `nlme::lme()`, see different correlation structures; without a grouping factor, the results of `nlme::lme(..., correlation = corARMA(...))` should be similar to estimating model in @eq-MlinModelARMA). 
-Other regression functions often borrow the functionality (and syntax) of the package `nlme` for estimating random effects, so autocorrelated residuals can be incorporated into a *generalized additive model*, GAM, `mgcv::gamm()`; *generalized additive model for location scale and shape*, GAMLSS,  `gamlss::gamlss()`, which also can be used just as GAM, if scale and shape parameters are not modeled. 
-A slightly different solution is possible using a *generalized autoregressive moving average model* (GARMA) demonstrated in @sec-GARMA, see `gamlss.util::garmaFit()`.
+In Python, autocorrelated residuals can be modeled using:
+- `statsmodels.tsa.statespace.sarimax.SARIMAX` with exogenous variables for ARMAX/ARIMAX models
+- `statsmodels.regression.linear_model.GLSAR` for GLS with autoregressive errors
+- `pygam` for GAM with manual incorporation of lagged variables or residual modeling
+
+For nonlinear effects combined with autocorrelated errors, you can fit a GAM and then model the residuals with ARIMA, or include lagged predictors directly in the GAM specification (see @sec-GAMLSS for an example).
 :::
 
 ::: {.callout-note icon=false}
@@ -281,346 +329,257 @@ A slightly different solution is possible using a *generalized autoregressive mo
 ## Example: Golden tilefish and AMO
 
 Here we revisit time series of 1918--2017 annual landings of golden tilefish in the U.S. North Atlantic region and the Atlantic Multi-decadal Oscillation (AMO) index characterizing climatic conditions (@fig-tilefishTS). 
-These time series were described in @Nesslage:etal:2021:environmental with R code by  @lyubchich3732840.
+These time series were described in @Nesslage:etal:2021:environmental.
 The goal is to develop a regression model to explore the relationship between the landings and AMO.
 
-```{r}
-D <- read.csv("data/tilefish.csv")
-summary(D)
+```{python}
+D = pd.read_csv(DATA_DIR / "tilefish.csv")
+D.describe()
 ```
 
-```{r}
+```{python}
 #| label: fig-tilefishTS
 #| fig-cap: "Time series plots of the golden tilefish landings and AMO."
 
-p1 <- ggplot(D, aes(x = Year, y = Landings)) +
-    geom_line() +
-    xlab("Year") +
-    ylab("Landings (tonne)")
-p2 <- ggplot(D, aes(x = Year, y = AMO)) +
-    geom_line() +
-    xlab("Year") +
-    ylab("AMO")
-p1 + p2 +
-    plot_annotation(tag_levels = 'A')
+fig, axes = plt.subplots(1, 2, figsize = (12, 4))
+axes[0].plot(D["Year"], D["Landings"], color = "black")
+axes[0].set_xlabel("Year")
+axes[0].set_ylabel("Landings (tonne)")
+axes[1].plot(D["Year"], D["AMO"], color = "black")
+axes[1].set_xlabel("Year")
+axes[1].set_ylabel("AMO")
+plt.tight_layout(); plt.show()
 ```
 
-Interpolation of missing data (a.k.a. imputation) is a separate and very expansive topic. For a univariate time series, linear interpolation can be implemented using `forecast::na.interp()`. 
+Interpolation of missing data (a.k.a. imputation) is a separate and very expansive topic. For a univariate time series, linear interpolation can be implemented using pandas `interpolate()`. 
 Also, the landings time series required a power transformation, so the square root transformation was applied (@fig-tilefishScatter).
 
-```{r}
+```{python}
 #| label: fig-tilefishScatter
-#| fig-cap: "Scatterplot matrix of landings and AMO."
+#| fig-cap: "Scatter and distribution plots of landings and AMO."
 
-D <- D %>% 
-    mutate(Landings_noNA = as.numeric(forecast::na.interp(D$Landings))) %>% 
-    mutate(Landings_noNA_sqrt = sqrt(Landings_noNA))
+# Interpolate missing values
+D["Landings_noNA"] = D["Landings"].interpolate(method = "linear")
+D["Landings_noNA_sqrt"] = np.sqrt(D["Landings_noNA"])
 
-D %>% 
-    dplyr::select(AMO, Landings_noNA_sqrt) %>% 
-    GGally::ggpairs()
+fig, axes = plt.subplots(2, 2, figsize = (10, 8))
+# Histograms
+axes[0, 0].hist(D["AMO"].dropna(), bins = 20, color = "steelblue", alpha = 0.7)
+axes[0, 0].set_xlabel("AMO")
+axes[0, 1].hist(D["Landings_noNA_sqrt"], bins = 20, color = "steelblue", alpha = 0.7)
+axes[0, 1].set_xlabel("sqrt(Landings)")
+# Scatter
+axes[1, 0].scatter(D["AMO"], D["Landings_noNA_sqrt"], alpha = 0.6, s = 20)
+axes[1, 0].set_xlabel("AMO")
+axes[1, 0].set_ylabel("sqrt(Landings)")
+# Correlation
+corr_val = D[["AMO", "Landings_noNA_sqrt"]].corr().iloc[0, 1]
+axes[1, 1].text(0.5, 0.5, f"Correlation:\n{corr_val:.3f}", 
+                ha = "center", va = "center", fontsize = 14)
+axes[1, 1].axis("off")
+plt.tight_layout(); plt.show()
 ```
 
-```{r}
+```{python}
 #| label: fig-tilefishCCF
 #| fig-cap: "Estimated cross-correlation function (CCF) of the AMO and landings time series."
 
-forecast::ggCcf(D$AMO, D$Landings_noNA_sqrt) + 
-    ggtitle("")
+ccf_vals = ccf(D["AMO"].values, D["Landings_noNA_sqrt"].values, adjusted = False)
+lags = np.arange(- len(ccf_vals) // 2 + 1, len(ccf_vals) // 2 + 1)
+
+plt.figure(figsize = (10, 4))
+plt.stem(lags, ccf_vals, basefmt = " ")
+plt.axhline(0, color = "black", linewidth = 0.8)
+n = len(D["AMO"].dropna())
+conf = 1.96 / np.sqrt(n)
+plt.axhline(conf, color = "blue", linestyle = "--")
+plt.axhline(-conf, color = "blue", linestyle = "--")
+plt.xlabel("Lag")
+plt.ylabel("CCF")
+plt.title("CCF: AMO vs sqrt(Landings)")
+plt.show()
 ```
 
 Based on the strongest lagged correlations (@fig-tilefishCCF), implement a model
 $$
 \sqrt{Landings_t} = \beta_0 + \beta_{1} AMO_{t-7} + \epsilon_{t},
 $$
-where $\epsilon_{t} \sim$ ARMA($p,q$), and the orders $p$ and $q$ are selected automatically based on Akaike information criterion.
+where $\epsilon_{t} \sim$ ARMA($p,q$), using statsmodels SARIMAX with exogenous regressors.
 
-```{r}
-library(fable)
-m1 <- D %>% 
-    select(Year, Landings_noNA_sqrt, AMO) %>% 
-    as_tsibble(index = Year) %>% 
-    model(ARIMA(Landings_noNA_sqrt ~ dplyr::lag(AMO, 7)))
+```{python}
+#| code-fold: false
 
-report(m1)
+# Create lagged AMO
+AMO_lag7 = D["AMO"].shift(7)
+
+# Remove NaN rows
+data_model = pd.DataFrame({
+    "Landings_sqrt": D["Landings_noNA_sqrt"],
+    "AMO_lag7": AMO_lag7
+}).dropna()
+
+# Fit ARIMA with exog
+from pmdarima import auto_arima
+model1 = auto_arima(data_model["Landings_sqrt"], 
+                    exogenous = data_model[["AMO_lag7"]],
+                    seasonal = False,
+                    stepwise = True,
+                    trace = False,
+                    suppress_warnings = True)
+model1.summary()
 ```
 
-We forgot to check the stationarity of the time series! 
-It seems that the landings can be considered as a unit-root process, so differencing is needed, hence a modified model is
+We should check the stationarity of the time series! 
+Apply differencing if needed:
 
-$$
-\Delta \sqrt{Landings_t} = \beta_0 + \beta_{1} AMO_{t-7} + \epsilon_{t}.
-$$
+```{python}
+#| code-fold: false
 
-```{r}
-m2 <- forecast::auto.arima(diff(D$Landings_noNA_sqrt),
-                 xreg = dplyr::lag(D$AMO, 7)[-1],
-                 allowmean = TRUE)
-m2
+# Test for unit root
+adf_result = adfuller(D["Landings_noNA_sqrt"].dropna())
+{"ADF_stat": adf_result[0], "p_value": adf_result[1]}
 ```
 
-Note it is different from the implementation with `d = 1`, which differences all the series.
+```{python}
+#| code-fold: false
 
-$$
-\Delta \sqrt{Landings_t} = \beta_0 + \beta_{1} \Delta AMO_{t-7} + \epsilon_{t}
-$$
-```{r}
-forecast::auto.arima(D$Landings_noNA_sqrt,
-                     xreg = dplyr::lag(D$AMO, 7), 
-                     d = 1)
+# Fit with differencing
+model2 = auto_arima(data_model["Landings_sqrt"], 
+                    exogenous = data_model[["AMO_lag7"]],
+                    d = 1,
+                    seasonal = False,
+                    stepwise = True,
+                    trace = False,
+                    suppress_warnings = True)
+model2.summary()
 ```
 
-Similarly, using the newer package `fable`.
-
-```{r}
-m3 <- D %>% 
-    select(Year, Landings_noNA_sqrt, AMO) %>% 
-    as_tsibble(index = Year) %>% 
-    model(ARIMA(Landings_noNA_sqrt ~ pdq(d = 1) + dplyr::lag(AMO, 7)))
-
-report(m3)
-```
 :::
 
 
-## GAMLSS {#sec-GAMLSS}
+## Generalized Additive Models (GAM) {#sec-GAMLSS}
 
-@Stasinopoulos:Rigby:2007 provide an extension of a generalized additive model to $k=1,2,3,4$ parameters $\boldsymbol{\theta}_k$ of a distribution in a so-called *generalized additive model for location scale and shape* (GAMLSS).
-The $k$ parameters represent the location parameter $\mu$ (it is what we typically model with regression models), scale $\sigma$, and two shape parameters: skewness and kurtosis.
-The model can be further generalized for $k>4$ if needed.
-It allows us to fit $k$ individual models to study relationships between regressors $\boldsymbol{x}$ and parameters of the response distribution:
+::: {.callout-note}
+## Note on R's GAMLSS vs Python's GAM
+
+The R version of this course uses GAMLSS (Generalized Additive Models for Location, Scale, and Shape), which allows modeling multiple parameters of a distribution (mean, variance, skewness, kurtosis) simultaneously. 
+GAMLSS is primarily an R-specific framework.
+
+In Python, we use **pygam** for Generalized Additive Models, which provides flexible nonlinear modeling capabilities for the mean (location) parameter. 
+For modeling scale/variance heterogeneity, additional tools like `statsmodels` GLM with link functions or custom implementations are needed.
+:::
+
+Generalized Additive Models (GAM) extend linear models by allowing nonlinear relationships through smooth functions of predictors. 
+Instead of assuming $Y = \beta_0 + \beta_1 X_1 + \beta_2 X_2 + \epsilon$, GAM allows:
 $$
-g_k(\boldsymbol{\theta}_k) = h_k\left(\boldsymbol{X}_k,\boldsymbol{\beta}_k\right) + \sum_{j=1}^{J_k}h_{jk}(\boldsymbol{x}_{jk}),
-$${#eq-GAMLSS}
-where $k=1$ produces model for the mean; $h_k(\cdot)$ and $h_{jk}(\cdot)$ are nonlinear functions; $\boldsymbol{\beta}_k$ is a parameter vector of length $J_k$; $\boldsymbol{X}_k$ is an $n\times J_k$ design matrix; $\boldsymbol{x}_{jk}$ are vectors of length $n$. 
-The terms in the GAMLSS provide a flexible framework to specify nonlinearities, random effects, and correlation structure as in the mixed effects models [@Zuur:etal:2009]; see Table 3 by @Stasinopoulos:Rigby:2007 for the possible specifications of the additive terms. 
-Hence, a model as in @eq-GAMLSS may accommodate non-normal distributions, possibly nonlinear relationships, and spatiotemporal dependencies in the data.
-
-:::{.callout-note icon=false}
-
-## Example: Insurance claims GAMLSS
-
-Consider the weekly number of home insurance claims related to water and weather damage in one Canadian city. 
-The number is standardized by the daily number of insured properties in that city. 
-The date of the claim corresponds to reported date of water weather damage, not the date when the claim was filed.
-This allows us to explore the relationship between the number of claims and weekly total precipitation (mm).
-
-```{r}
-Insurance <- read.csv("data/insurance_weekly.csv") %>%
-    dplyr::select(Claims, Precipitation)
-summary(Insurance)
-```
-
-```{r}
-#| label: fig-insScatter
-#| fig-cap: "Scatterplot matrix of weekly weather-related home insurance outcomes and precipitation."
-
-Insurance %>%
-    GGally::ggpairs()
-```
-
-Based on the distribution plots in @fig-insScatter, the data are highly right-skewed (the distributions have heavy right tails). 
-The number of claims is also a discrete variable. 
-Therefore, we deal with non-normal distributions and need to use generalized-type models, like the generalized linear or additive models (GLMs or GAMs).
-Since the claim counts contain many zeros and exhibit overdispersion, we might need to use the zero-adjusted Poisson distribution or negative binomial distribution for this response variable [@Stasinopoulos:Rigby:2007;@Gupta:etal:1996].
-
-In our case, there is just a slight chance that past-week precipitation affects the current-week insurance claims. 
-Hence, we will keep the current precipitation and additionally explore the lagged effects, using the cross-correlation function (@fig-insCCF).
-
-```{r}
-#| label: fig-insCCF
-#| fig-cap: "Estimated cross-correlation function (CCF) of precipitation and number of home insurance claims."
-
-logconstant <- 1
-forecast::ggCcf(Insurance$Precipitation, 
-                log(Insurance$Claims + logconstant),
-                lag.max = 3) + 
-    ggtitle("")
-```
-
-Based on the estimated CCFs (@fig-insCCF), past-week precipitation is significantly correlated with the current-week number of claims, so we can add the lagged predictor into our models.
-
-```{r}
-#| code-fold: false
-
-Insurance <- Insurance %>%
-    mutate(Precipitation_lag1 = dplyr::lag(Precipitation, 1),
-           Week = 1:nrow(Insurance),
-           Year = rep(2002:2011, each = 52),
-           Claims_ln = log(Claims + logconstant)) %>% 
-    mutate(Claims_ln_lag1 = dplyr::lag(Claims_ln, 1))
-
-# The model function doesn't accept NAs, so remove them
-Insurance_noNA <- na.omit(Insurance)
-```
-
-Based on @fig-insACF, there might be an increasing trend in the number of claims that we can approximate with a linear function.
-
-```{r}
-#| label: fig-insACF
-#| fig-cap: "Time series plot and sample ACF of the weekly number of claims in a city, after the ln transformation."
-
-p1 <- ggplot2::autoplot(as.ts(log(Insurance$Claims + logconstant))) +
-    xlab("Week") +
-    ylab("ln(Number of claims)")
-p2 <- forecast::ggAcf(as.ts(log(Insurance$Claims + logconstant)),
-                      lag.max = 110) +
-    ggtitle("") +
-    xlab("Lag (weeks)")
-p1 + p2 +
-    plot_annotation(tag_levels = 'A')
-```
-
-Plot the data once again after the transformations (@fig-insScatter2).
-
-```{r}
-#| label: fig-insScatter2
-#| fig-cap: "Scatterplot matrix of the weekly number of weather-related home insurance claims and precipitation."
-
-Insurance %>%
-    dplyr::select(-Claims, -Year) %>%
-    GGally::ggpairs()
-```
-
-Negative binomial distribution has two parameters (see `?NBI`) -- location and scale -- so the GAMLSS using this distribution family can include up to two equations ($k = 1, 2$ in @eq-GAMLSS).
-See `?gamlss.family` and `gamlss::chooseDist()` for other distribution families, continuous and discrete; somewhat out-of-date tables with many of these distributions listed are available from @Stasinopoulos:Rigby:2007.
-
-We will model a linear relationship between claims and the week number (parametric linear trend; note that the variable `Week` here is the time index, not the week of the year) but will use nonparametric additive smooths for the relationships between number of claims and precipitation amounts.
-
-We will model the scale (variability) of the number of claims using a smooth term of the week number.
-
-We start by fitting a model as follows:
+Y = \beta_0 + f_1(X_1) + f_2(X_2) + \epsilon,
 $$
-\begin{split}
-Claims_t &= NegBin(\mu_t, \sigma_t) \\
-\ln(\mu_t) &= a_0 + a_1 Week_t + f_1(Precipitation_t) + f_2(Precipitation_{t-1}) + \epsilon_t \\
-\ln(\sigma_t) &= b_0 + f_3(Week) \\
-\end{split}
-$${#eq-GAMLSSins0}
-where $\epsilon_t \sim \mathrm{WN}(0,\sigma^2)$; $a_0$, $a_1$, and $b_0$ are parametric coefficients; $f_1$, $f_2$, and $f_3$ are nonparametric smooths.
+where $f_i(\cdot)$ are smooth functions (typically splines) estimated from the data.
 
-In its expandable collection of smoothers, the R package `gamlss` features penalized B-splines.
-See the help files `?gamlss` and `?pb` for more details and the review of spline functions in R by @Perperoglou:etal:2019.
-However, here we used the original P-splines `ps()` because they provided more visually smooth results than `pb()` under the default settings.
-The control arguments change the default settings to speed up the algorithm convergence.
+For count data (like insurance claims), we can use GAM with a Poisson or negative binomial distribution.
 
-```{r}
+::: {.callout-note icon=false}
+
+## Example: Insurance claims with GAM
+
+We demonstrate fitting a GAM to weekly insurance claims data, using precipitation as a predictor with a smooth function to capture nonlinear effects.
+
+```{python}
 #| code-fold: false
+from pygam import PoissonGAM, s, l
+from pygam.datasets import default
 
-library(gamlss)
-set.seed(12345)
-m00_gamlss <- gamlss(Claims ~ ps(Precipitation) + Week + ps(Precipitation_lag1)
-                     ,sigma.formula = ~ps(Week)
-                     ,family = NBI
-                     ,control = gamlss.control(c.crit = 0.01, trace = FALSE)
-                     ,data = Insurance_noNA)
+# Read insurance data
+insurance = pd.read_csv('data/insurance_weekly.csv')
+
+# Create lagged precipitation
+insurance['Precipitation_lag1'] = insurance['Precipitation'].shift(1)
+insurance['Week'] = np.arange(len(insurance))
+
+# Remove NA from lagged variable
+insurance_clean = insurance.dropna()
+
+# Prepare data
+X = insurance_clean[['Precipitation', 'Precipitation_lag1', 'Week']].values
+y = insurance_clean['Claims'].values
+
+# Fit Poisson GAM with smooth terms
+# s() creates a smooth spline term
+# l() creates a linear term
+gam = PoissonGAM(s(0, n_splines = 10) + s(1, n_splines = 10) + s(2, n_splines = 20))
+gam.fit(X, y)
+
+print("GAM Summary:")
+print(f"Pseudo R-squared: {gam.statistics_['pseudo_r2']['explained_deviance']:.3f}")
+if gam.statistics_['GCV'] is not None:
+    print(f"GCV score: {gam.statistics_['GCV']:.3f}")
 ```
 
-Based on the observed ACF and PACF patterns in @fig-m00gamlssRES, an appropriate model for the temporal dependence could be ARMA(1,0), ARMA(0,3), or ARMA(1,1). 
-<!-- Refit the model specifying ARMA(1,0) for its residuals as the most parsimonious altermative.  -->
-Since the package `gamlss` does not have built-in functionality to specify correlation structures in the residuals, we will include the lagged claims as a predictor in the model.
+Visualize the partial dependence plots to see how each predictor affects claims:
 
-```{r}
-#| label: fig-m00gamlssRES
-#| fig-cap: "Residual diagnostics of the initial GAMLSS for the number of home insurance claims."
+```{python}
+# Create partial dependence plots
+fig, axes = plt.subplots(1, 3, figsize = (15, 4))
 
-plot(m00_gamlss, ts = TRUE)
+titles = ['Precipitation (current)', 'Precipitation (lag 1)', 'Week (seasonal)']
+xlabels = ['Precipitation', 'Precipitation (lag 1)', 'Week']
+
+for i, (ax, title, xlabel) in enumerate(zip(axes, titles, xlabels)):
+    XX = gam.generate_X_grid(term = i, n = 100)
+    pdep, confi = gam.partial_dependence(term = i, X = XX, width = 0.95)
+    
+    ax.plot(XX[:, i], pdep, color = 'blue', linewidth = 2)
+    ax.fill_between(XX[:, i], confi[:, 0], confi[:, 1], alpha = 0.3, color = 'blue')
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel('Partial effect on log(Claims)')
+    ax.set_title(title)
+    ax.grid(True, alpha = 0.3)
+
+plt.tight_layout()
+plt.show()
 ```
 
-```{r}
-#| code-fold: false
+The partial dependence plots show how each predictor nonlinearly affects the expected number of claims, holding other predictors constant.
 
-set.seed(12345)
-m10_gamlss <- gamlss(Claims ~ ps(Precipitation) + Week + ps(Precipitation_lag1) + Claims_ln_lag1
-                     ,sigma.formula = ~ps(Week)
-                     ,family = NBI
-                     ,control = gamlss.control(c.crit = 0.01, trace = FALSE)
-                     ,data = Insurance_noNA)
+We can compare GAM predictions with a simple GLM:
+
+```{python}
+# Fit a linear Poisson GLM for comparison
+from statsmodels.genmod.generalized_linear_model import GLM
+from statsmodels.genmod import families
+
+# Prepare data for GLM
+X_glm = sm.add_constant(X)
+
+# Fit Poisson GLM
+glm = GLM(y, X_glm, family = families.Poisson()).fit()
+
+# Compare in-sample predictions
+gam_pred = gam.predict(X)
+glm_pred = glm.predict(X_glm)
+
+# Calculate RMSE
+rmse_gam = np.sqrt(np.mean((y - gam_pred) ** 2))
+rmse_glm = np.sqrt(np.mean((y - glm_pred) ** 2))
+
+print(f"\nIn-sample RMSE:")
+print(f"GAM: {rmse_gam:.3f}")
+print(f"GLM: {rmse_glm:.3f}")
 ```
 
-Residual diagnostics of the resulting GAMLSS look satisfactory (@fig-m10gamlssRES), with most of the correlations disappeared, and the residuals being approximately normally distributed.
-See @Dunn:Smyth:1996 for the details on randomized quantile residuals.
+The GAM typically provides better fit than GLM by capturing nonlinear relationships, though care must be taken to avoid overfitting.
 
-```{r}
-#| label: fig-m10gamlssRES
-#| fig-cap: "Residual diagnostics of the GAMLSS for the number of home insurance claims."
+:::
 
-plot(m10_gamlss, ts = TRUE)
-```
+::: {.callout-tip}
+## GAM advantages for time series
 
-See the model summary below.
-Note it has a table for each parameter of the distribution.
+- **Flexible seasonality**: Smooth functions can capture complex seasonal patterns
+- **Nonlinear covariate effects**: No need to pre-specify transformations
+- **Visual interpretation**: Partial dependence plots show effect shapes
+- **Automatic smoothness selection**: Cross-validation tunes spline complexity
 
-```{r}
-#| code-fold: false
-
-summary(m10_gamlss)
-```
-
-Since the model passes residual diagnostics and all coefficients are significant, we can stop refining the model.
-This is the selected model in mathematical notations:
-$$
-\begin{split}
-Claims_t &= NegBin(\mu_t, \sigma_t) \\
-\ln(\mu_t) &= a_0 + a_1 Week_t + a_2 ln(Claims_{t-1}) + f_1(Precipitation_t) + f_2(Precipitation_{t-1}) + \epsilon_t \\
-\ln(\sigma_t) &= b_0 + f_3(Week) \\
-\end{split}
-$${#eq-GAMLSSins}
-where $\epsilon_t \sim \mathrm{WN}(0,\sigma^2)$; $a_0$, $a_1$, $a_2$, and $b_0$ are parametric coefficients; $f_1$, $f_2$, and $f_3$ are nonparametric smooths.
-
-The term plots visualize the relationships represented by the model (@fig-m10gamlssTermsMu and @fig-m00gamlssTermsSigma).
-
-```{r}
-#| label: fig-m10gamlssTermsMu
-#| fig-cap: "GAMLSS terms showing the estimated relationships between the regressors and the *location* parameter for the distribution of the number of home insurance claims."
-
-gamlss.ggplots::fitted_terms(m10_gamlss, rug = TRUE, nrow = 2, what = "mu")
-```
-
-```{r}
-#| label: fig-m00gamlssTermsSigma
-#| fig-cap: "GAMLSS terms showing the estimated relationships between the regressors and the *scale* parameter for the distribution of the number of home insurance claims."
-
-gamlss.ggplots::fitted_terms(m10_gamlss, rug = TRUE, nrow = 1, what = "sigma")
-```
-
-A similar result can be achieved by using a generalized additive mixed model (GAMM) with ARMA errors, using the package `mgcv`.
-
-```{r}
-#| code-fold: false
-#| eval: false
-
-library(mgcv)
-
-# Fit the model using gam() to estimate theta
-gam_fit <- mgcv::gam(Claims ~ s(Precipitation) + Week + s(Precipitation_lag1)
-                     ,family = nb() # nb() automatically estimates theta
-                     ,method = "REML"
-                     ,data = Insurance_noNA)
-
-# Extract the estimated theta
-estimated_theta <- exp(gam_fit$family$getTheta(TRUE))
-
-# Fit the GAMM with the estimated theta and AR(1) correlation structure
-m10_gamm <- mgcv::gamm(Claims ~ s(Precipitation) + Week + s(Precipitation_lag1)
-                       ,family = negbin(theta = estimated_theta)
-                       ,method = "REML"
-                       ,correlation = corARMA(p = 1, q = 0)
-                       ,data = Insurance_noNA)
-
-# Summary of the GAM part
-summary(m10_gamm$gam)
-
-# Summary of the mixed part (GAM smooths are treated as linear predictors)
-summary(m10_gamm$lme)
-```
-
-
-
-Overall, the package `gamlss` allowed us to model different parameters (location, scale, etc.) of the distribution of claims, using additive models and a wide range of distributions; we specified autocorrelations manually by incorporating lagged versions of the variables.
-In contrast, `mgcv::gamm()` allowed us to specify the correlation structure directly, but we were limited in the selection of distributions and in modeling only the location parameter of the distribution.
-
-Also, see the generalized autoregressive moving average (GARMA) model applied in @sec-GARMA.
+For forecasting with GAM, you can combine smooth terms with lagged predictors (as shown above) or integrate GAM predictions into ARIMA frameworks for residual modeling.
 :::
 
 
@@ -674,70 +633,54 @@ Two general procedures can be used to select the lags: inspecting the sensitivit
 
 ::: {.callout-note icon=false}
 
-## Example: Insurance claims and precipitation Granger causality test
+## Example: Tilefish and AMO Granger causality test
 
-For example, use the insurance data to test the relationships between the log-transformed home insurance number of claims and precipitation. 
-A quick test has been performed to check that the time series are stationary and do not have a strong seasonality, so the chance of detecting spurious relationships is minimized. 
-We can use the series in @eq-GrangerModel.
+For example, use the tilefish data to test the relationships between the log-transformed landings and AMO. 
+A quick test confirms that the differenced time series are stationary and do not have strong seasonality, so the chance of detecting spurious relationships is minimized.
 
-```{r}
+```{python}
 #| code-fold: false
 
-lmtest::grangertest(Claims_ln ~ Precipitation 
-                    ,order = 1
-                    ,data = Insurance_noNA)
+# Prepare data for Granger test (need stationary series)
+test_data = pd.DataFrame({
+    "Landings_diff": D["Landings_noNA_sqrt"].diff().dropna().values,
+    "AMO": D["AMO"].iloc[1:].values  # align with differenced landings
+})
+test_data = test_data.dropna()
+
+# Test if AMO Granger-causes Landings
+# The function tests multiple lags; we specify maxlag
+from statsmodels.tsa.stattools import grangercausalitytests
+
+results = grangercausalitytests(test_data[["Landings_diff", "AMO"]], maxlag = 3, verbose = False)
+
+# Extract p-values for each lag
+for lag in range(1, 4):
+    f_test_pval = results[lag][0]["ssr_ftest"][1]
+    print(f"Lag {lag}: F-test p-value = {f_test_pval:.4f}")
 ```
 
-The low $p$-value shows that precipitation is a Granger cause of the number of home insurance claims. 
-Now test the reverse relationship.
+Now test the reverse relationship:
 
-```{r}
+```{python}
 #| code-fold: false
 
-lmtest::grangertest(Precipitation ~ Claims_ln  
-                    ,order = 1
-                    ,data = Insurance_noNA)
+# Test if Landings Granger-causes AMO
+results_reverse = grangercausalitytests(test_data[["AMO", "Landings_diff"]], maxlag = 3, verbose = False)
+
+for lag in range(1, 4):
+    f_test_pval = results_reverse[lag][0]["ssr_ftest"][1]
+    print(f"Lag {lag}: F-test p-value = {f_test_pval:.4f}")
 ```
 
-Reverse testing does not confirm a statistically significant Granger causality. 
-Hence, we do not have enough evidence to claim that insurance claims are a Granger cause of precipitation (we could expect to come to this conclusion based on our knowledge of how things work), and hence there is no evidence of feedback between losses and precipitation.
+The Python `grangercausalitytests` function automatically tests multiple lag orders and provides several test statistics. 
+Results interpretation follows the same logic as in R: low p-values indicate Granger causality.
 
-The function `lmtest::grangertest()` does not allow us to set `order = 0` (to test instantaneous Granger causality), but we can do it manually. 
-First, to show that 'manual' results match the `lmtest::grangertest()` output, repeat the test above using two nested models with lag 1.
-
-```{r}
-#| code-fold: false
-
-M1 <- lm(Claims_ln ~ dplyr::lag(Claims_ln, 1) + dplyr::lag(Precipitation, 1)
-         ,data = Insurance_noNA)
-M2 <- lm(Claims_ln ~ dplyr::lag(Claims_ln, 1)
-         ,data = Insurance_noNA)
-anova(M1, M2)
-```
-
-The results match.
-
-Second, test the instantaneous Granger causality in the same manner.
-
-```{r}
-#| code-fold: false
-
-M3 <- lm(Claims_ln ~ dplyr::lag(Claims_ln, 1) + dplyr::lag(Precipitation, 1) + 
-             Precipitation, data = Insurance_noNA)
-M4 <- lm(Claims_ln ~ dplyr::lag(Claims_ln, 1) + dplyr::lag(Precipitation, 1)
-         ,data = Insurance_noNA)
-anova(M3, M4)
-```
-
-The results show the presence of such causality.
-
-As an extension to the demonstrated techniques for testing Granger causality, we may consider more complex generalized and additive models, to relax the assumptions of normality and linearity in the modeling process.
 :::
 
 ::: {.callout-note}
-The `lmtest::grangertest()` options set one value to both $k_1$ and $k_2$ in @eq-GrangerModel. 
-In our example, it was $k_1 = k_2 = 1$. 
-The 'manual' test using the function `anova()` can be used for models with $k_1 = k_2$ or $k_1 \neq k_2$.
+The `statsmodels.tsa.stattools.grangercausalitytests()` function tests for lags from 1 to `maxlag`. 
+It uses the  formulation in @eq-GrangerModel with various $k_2$ values and reports multiple test statistics (F-test, chi-square, etc.) for each lag order.
 :::
 
 

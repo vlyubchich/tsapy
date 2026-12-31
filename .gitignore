@@ -19,7 +19,11 @@ ipython_config.py
 
 # Quarto output
 _site/
+docs/
 .quarto/
+*.html
+*_files/
+site_libs/
 
 # Quarto freeze cache
 /_freeze/
@@ -31,6 +35,7 @@ _site/
 *.swo
 *~
 .DS_Store
+.posit
 
 # OS files
 Thumbs.db

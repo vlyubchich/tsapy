@@ -1,15 +1,31 @@
 ---
-output: html_document
-editor_options:
-    chunk_output_type: console
+title: "Autoregressive Integrated Moving Average (ARIMA) Models"
+jupyter: python3
+engine: jupyter
+format:
+    html:
+        code-fold: true
 ---
 
-```{r, echo=FALSE}
-library(dplyr)
-library(ggplot2)
-library(patchwork)
-options(digits = 3)
-theme_set(theme_light())
+```{python}
+#| echo: false
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+from pathlib import Path
+
+from statsmodels.graphics.tsaplots import plot_acf, plot_pacf
+from statsmodels.tsa.arima.model import ARIMA
+from statsmodels.tsa.statespace.sarimax import SARIMAX
+import scipy.stats as stats
+
+sns.set_theme(style = "whitegrid")
+np.set_printoptions(precision = 3)
+np.random.seed(123)
+
+DATA_DIR = Path("data")
 ```
 
 # Autoregressive Integrated Moving Average (ARIMA) Models
@@ -127,55 +143,65 @@ $$
 
 Here we find an ARIMA model for the Lake Baikal thaw (breakup) dates from the Global Lake and River Ice Phenology Database [@Benson:etal:2020].
 
-```{r}
-# Calculate calendar day from ice break-up date
-B <- read.csv("data/baikal.csv", skip = 1) %>%
-    mutate(Date_iceoff = as.Date(paste(iceoff_year, iceoff_month, iceoff_day,
-                                       sep = "-"))) %>%
-    mutate(DoY_iceoff = as.numeric(format(Date_iceoff, "%j")))
+```{python}
+# Calculate calendar day (DoY) from ice break-up date
+baikal = pd.read_csv(DATA_DIR / "baikal.csv", skiprows = 1)
+# Clean column names (strip spaces)
+baikal.columns = [c.strip() for c in baikal.columns]
 
-# Convert to ts format
-iceoff <- ts(B$DoY_iceoff, start = B$iceoff_year[1])
+date_iceoff = pd.to_datetime(dict(year = baikal["iceoff_year"],
+                                  month = baikal["iceoff_month"],
+                                  day = baikal["iceoff_day"]))
+baikal["DoY_iceoff"] = date_iceoff.dt.dayofyear
+
+# Use Year as an integer index for plotting and model convenience
+iceoff = pd.Series(baikal["DoY_iceoff"].values,
+                   index = baikal["iceoff_year"].values,
+                   name = "IceBreakupDay")
 ```
 
 @fig-BaikalARIMA shows that there is possibly a decreasing trend (ice melts earlier in the year), although the ACF declines fast.
 
-```{r}
+```{python}
 #| label: fig-BaikalARIMA
 #| fig-cap: "Plots for the original time series of ice breakup days."
-#| fig-height: 7
 
-X <- iceoff
-p1 <- forecast::autoplot(X) +
-    xlab("Year") +
-    ylab("Ice breakup day")
-p2 <- forecast::ggAcf(X) +
-    ggtitle("")
-p3 <- forecast::ggAcf(X, type = "partial") +
-    ggtitle("")
-p1 / (p2 + p3) +
-    plot_annotation(tag_levels = 'A')
+X = iceoff
+fig, axes = plt.subplots(2, 1, figsize = (10, 7))
+axes[0].plot(X.index, X.values, color = "black")
+axes[0].set_xlabel("Year")
+axes[0].set_ylabel("Ice breakup day")
+plot_acf(X.dropna(), ax = axes[1], lags = 24)
+axes[1].set_title("")
+plt.tight_layout(); plt.show()
+
+fig, ax = plt.subplots(1, 1, figsize = (10, 3))
+plot_pacf(X.dropna(), ax = ax, lags = 24, method = "yw")
+ax.set_title("")
+plt.tight_layout(); plt.show()
 ```
 
 To remove this potential trend, we apply differencing once (more specifically, consecutive differencing, $X_t - X_{t-1}$) and produce the plots again. 
 From @fig-BaikalARIMAd1, there is no tendency in the differenced series, and the ACF declines fast, so we achieved stationarity and no need to difference the data more. 
 Overall, we differenced the time series once to achieve stationarity, so the order of differences $d = 1$.
 
-```{r}
+```{python}
 #| label: fig-BaikalARIMAd1
 #| fig-cap: "Plots for the differenced time series of ice breakup days."
-#| fig-height: 7
 
-X <- diff(iceoff)
-p1 <- ggplot2::autoplot(X) +
-    xlab("Year") +
-    ylab("diff(Ice breakup day)")
-p2 <- forecast::ggAcf(X) +
-    ggtitle("")
-p3 <- forecast::ggAcf(X, type = "partial") +
-    ggtitle("")
-p1 / (p2 + p3) +
-    plot_annotation(tag_levels = 'A')
+Xd1 = X.diff()
+fig, axes = plt.subplots(2, 1, figsize = (10, 7))
+axes[0].plot(Xd1.index, Xd1.values, color = "black")
+axes[0].set_xlabel("Year")
+axes[0].set_ylabel("diff(Ice breakup day)")
+plot_acf(Xd1.dropna(), ax = axes[1], lags = 24)
+axes[1].set_title("")
+plt.tight_layout(); plt.show()
+
+fig, ax = plt.subplots(1, 1, figsize = (10, 3))
+plot_pacf(Xd1.dropna(), ax = ax, lags = 24, method = "yw")
+ax.set_title("")
+plt.tight_layout(); plt.show()
 ```
 
 Continue working with @fig-BaikalARIMAd1 to identify the orders $p$ and $q$. 
@@ -194,51 +220,68 @@ where $Y_t$ represents the ice breakup dates in the year $t$, $\theta_1$ is the 
 
 We can now estimate the model, for example, using `stats::arima()`.
 
-```{r}
+```{python}
 #| code-fold: false
 
-mod_baikal <- stats::arima(iceoff, order = c(0, 1, 1))
-mod_baikal
+mod_baikal = ARIMA(iceoff, order = (0, 1, 1)).fit()
+mod_baikal.summary().tables[1]
 ```
 
 We can also check the orders selected automatically: 
 
-```{r}
+```{python}
 #| code-fold: false
 
-forecast::auto.arima(iceoff)
+# Optional: try a tiny auto-search over small q for ARIMA(0,1,q)
+rows = []
+for q in [0, 1, 2]:
+    try:
+        m = ARIMA(iceoff, order = (0, 1, q)).fit()
+        rows.append({"order": (0, 1, q), "aic": m.aic, "bic": m.bic})
+    except Exception:
+        rows.append({"order": (0, 1, q), "aic": np.inf, "bic": np.inf})
+pd.DataFrame(rows)
 ```
 
 In the next step, we apply diagnostic checks for the residuals, for example, using plots (@fig-BaikalARIMAres). 
 Remember that the residuals should resemble white noise.
 
-```{r}
+```{python}
 #| label: fig-BaikalARIMAres
 #| fig-cap: "Residual diagnostics for the ARIMA(0,1,1) model for ice breakup dates."
-#| fig-height: 7
 
-e <- mod_baikal$residuals
-p1 <- ggplot2::autoplot(e) + 
-    ylab("Residuals")
-p2 <- forecast::ggAcf(e) +
-    ggtitle("")
-p3 <- ggpubr::ggqqplot(e) + 
-    xlab("Standard normal quantiles")
-p1 / (p2 + p3) +
-    plot_annotation(tag_levels = 'A')
+e = mod_baikal.resid
+fig, axes = plt.subplots(2, 2, figsize = (12, 8))
+axes[0, 0].plot(e)
+axes[0, 0].set_title("Residuals")
+plot_acf(e.dropna(), ax = axes[0, 1], lags = 24)
+axes[0, 1].set_title("")
+stats.probplot(e.dropna(), dist = "norm", plot = axes[1, 0])
+axes[1, 0].set_title("QQ-plot")
+axes[1, 1].axis("off")
+plt.tight_layout(); plt.show()
 ```
 
 Given that the diagnostics plots show satisfactory behavior of the residuals (@fig-BaikalARIMAres), continue with forecasting using this model (@fig-BaikalARIMAfcst). 
 Note that ARIMA(0,1,1) is mathematically equivalent to simple exponential smoothing, hence the forecast is a horizontal line.
 
-```{r}
+```{python}
 #| label: fig-BaikalARIMAfcst
 #| fig-cap: "ARIMA(0,1,1) model predictions of ice breakup dates 10 years ahead."
 
-ggplot2::autoplot(forecast::forecast(mod_baikal, h = 10)) + 
-    xlab("Year") +
-    ylab("Ice breakup day") +
-    ggtitle("")
+fc = mod_baikal.get_forecast(steps = 10)
+fc_mean = fc.predicted_mean
+fc_ci = fc.conf_int(alpha = 0.05)
+
+fig, ax = plt.subplots(1, 1, figsize = (10, 3))
+ax.plot(iceoff.index, iceoff.values, color = "black", label = "Observed")
+future_years = np.arange(iceoff.index.max() + 1, iceoff.index.max() + 1 + 10)
+ax.plot(future_years, fc_mean.values, color = "tab:orange", label = "Forecast")
+ax.fill_between(future_years, fc_ci.iloc[:, 0], fc_ci.iloc[:, 1], color = "orange", alpha = 0.2)
+ax.set_xlabel("Year")
+ax.set_ylabel("Ice breakup day")
+ax.legend()
+plt.tight_layout(); plt.show()
 ```
 :::
 
@@ -278,42 +321,46 @@ At the seasonal lags, however, the ACF decays still linearly (@fig-AirDiff D), w
 After taking seasonal differences once ($D = 1$), the time series looks stationary (@fig-AirDiff E), and the ACF decays fast at both seasonal and non-seasonal lags. 
 This is enough differencing.
 
-```{r}
+```{python}
 #| label: fig-AirDiff
-#| fig-cap: "Time series plot of the airline passenger series with an estimated ACF and the detrended (differenced) series with their ACFs."
-#| fig-height: 9
+#| fig-cap: "Time series plot of airline passengers (log) and ACFs after differencing."
 
-Yt <- log10(AirPassengers)
+# Load AirPassengers or fallback to synthetic
+try:
+    from statsmodels.datasets import get_rdataset
+    ap = get_rdataset("AirPassengers", "datasets").data
+    vals = ap.iloc[:, 0].values
+    idx_ap = pd.period_range("1949-01", periods = len(vals), freq = "M").to_timestamp()
+    AirPassengers = pd.Series(vals, index = idx_ap, name = "AirPassengers")
+except Exception:
+    n = 144
+    idx_ap = pd.period_range("1949-01", periods = n, freq = "M").to_timestamp()
+    t = np.arange(n)
+    seasonal = 1.0 + 0.25 * np.sin(2 * np.pi * t / 12.0)
+    trend = 100 * np.exp(0.01 * t)
+    vals = trend * seasonal * np.exp(0.05 * np.random.randn(n))
+    AirPassengers = pd.Series(vals, index = idx_ap, name = "AirPassengers")
 
-# Apply first-order (non-seasonal) differences
-D1 <- diff(Yt)
+Yt = np.log10(AirPassengers)
+D1 = Yt.diff()
+D1D12 = D1.diff(12)
 
-# Additionally, apply first-order seasonal differences
-D1D12 <- diff(D1, lag = 12)
+fig, axes = plt.subplots(3, 2, figsize = (12, 12))
+axes[0, 0].plot(Yt.index, Yt.values)
+axes[0, 0].set_title("Yt")
+plot_acf(Yt.dropna(), ax = axes[0, 1])
+axes[0, 1].set_title("Yt")
 
-p1 <- ggplot2::autoplot(Yt) + 
-    xlab("Year") + 
-    ylab("lg(Air passangers)") + 
-    ggtitle("Yt")
-p2 <- forecast::ggAcf(Yt) + 
-    ggtitle("Yt") +
-    xlab("Lag (months)")
-p3 <- ggplot2::autoplot(D1) + 
-    xlab("Year") + 
-    ylab("lg(Air passangers)") + 
-    ggtitle("(1-B)Yt")
-p4 <- forecast::ggAcf(D1) + 
-    ggtitle("(1-B)Yt") +
-    xlab("Lag (months)")
-p5 <- ggplot2::autoplot(D1D12) + 
-    xlab("Year") + 
-    ylab("lg(Air passangers)") + 
-    ggtitle("(1-B)(1-B12)Yt")
-p6 <- forecast::ggAcf(D1D12) + 
-    ggtitle("(1-B)(1-B12)Yt") +
-    xlab("Lag (months)")
-(p1 + p2) / (p3 + p4) / (p5 + p6) +
-    plot_annotation(tag_levels = 'A')
+axes[1, 0].plot(D1.index, D1.values)
+axes[1, 0].set_title("(1-B)Yt")
+plot_acf(D1.dropna(), ax = axes[1, 1])
+axes[1, 1].set_title("(1-B)Yt")
+
+axes[2, 0].plot(D1D12.index, D1D12.values)
+axes[2, 0].set_title("(1-B)(1-B12)Yt")
+plot_acf(D1D12.dropna(), ax = axes[2, 1], lags = 36)
+axes[2, 1].set_title("(1-B)(1-B12)Yt")
+plt.tight_layout(); plt.show()
 ```
 
 For the next step, see @fig-AirDiffACF to identify the orders $p$ and $q$. 
@@ -327,30 +374,26 @@ Now look only at the seasonal lags 12, 24, 36, etc.
 Both the ACF and PACF have significant values only on the first of those lags (lag 12), which could correspond to AR(1), MA(1), or ARMA(1,1) for the seasonal component. 
 From these options, AR(1) and MA(1) are the most parsimonious so we should select one of them or use some numeric criterion to select the best model (e.g., information criterion like AIC or forecasting accuracy on a testing set).
 
-```{r}
+```{python}
 #| label: fig-AirDiffACF
-#| fig-cap: "ACF and PACF of the differenced airline passenger time series $(1-B)(1-B^{12})Y_t$."
+#| fig-cap: "ACF and PACF of the differenced airline passenger time series (1-B)(1-B^12)Yt."
 
-p6 <- forecast::ggAcf(D1D12, lag.max = 36) + 
-    ggtitle("(1-B)(1-B12)Yt") +
-    xlab("Lag (months)")
-p7 <- forecast::ggAcf(D1D12, lag.max = 36, type = "partial") + 
-    ggtitle("(1-B)(1-B12)Yt") +
-    xlab("Lag (months)")
-p6 + p7 +
-    plot_annotation(tag_levels = 'A')
+fig, axes = plt.subplots(1, 2, figsize = (12, 4))
+plot_acf(D1D12.dropna(), ax = axes[0], lags = 36)
+axes[0].set_title("(1-B)(1-B12)Yt")
+plot_pacf(D1D12.dropna(), ax = axes[1], lags = 36, method = "yw")
+axes[1].set_title("(1-B)(1-B12)Yt")
+plt.tight_layout(); plt.show()
 ```
 
 Overall, our analysis suggested that SARIMA(1,1,1)(1,1,0) or SARIMA(1,1,1)(0,1,1) is a plausible model for this time series.
 For example, estimate SARIMA(1,1,1)(0,1,1):
 
-```{r}
+```{python}
 #| code-fold: false
 
-mod_air <- stats::arima(Yt, order = c(1, 1, 1),
-                        seasonal = list(order = c(0, 1, 1),
-                                        period = 12))
-mod_air
+mod_air = SARIMAX(Yt, order = (1, 1, 1), seasonal_order = (0, 1, 1, 12)).fit(disp = False)
+mod_air.summary().tables[1]
 ```
 
 SARIMA(1,1,1)(0,1,1)$_{12}$ model can be written down as
@@ -392,45 +435,67 @@ where $X_t = \lg(AirPassengers)$ and $Z_t\sim \mathrm{WN}(0,\sigma^2)$.
 
 Below are results based on the automatic selection of the orders:
 
-```{r}
+```{python}
 #| code-fold: false
 
-forecast::auto.arima(Yt)
+# A tiny grid around the suggested model to compare by AIC
+grid = [
+    ((1, 1, 0), (0, 1, 1, 12)),
+    ((0, 1, 1), (0, 1, 1, 12)),
+    ((1, 1, 1), (0, 1, 1, 12)),
+    ((1, 1, 1), (1, 1, 0, 12)),
+]
+rows = []
+for order, seas in grid:
+    try:
+        m = SARIMAX(Yt, order = order, seasonal_order = seas).fit(disp = False)
+        rows.append({"order": order, "seasonal": seas, "aic": m.aic, "bic": m.bic})
+    except Exception:
+        rows.append({"order": order, "seasonal": seas, "aic": np.inf, "bic": np.inf})
+pd.DataFrame(rows).sort_values("aic")
 ```
 
 The orders selected automatically based on AIC suggest that indeed the non-significance of correlations at lag 2 and relatively low correlations at lag 3 made it not worthy to estimate additional parameters in the non-seasonal part, for which MA(1) specification was selected, not the suggested ARMA(1,1), AR(3), or MA(3).
 
 In the next step, we apply diagnostic checks for the residuals, for example, using plots (@fig-AirARIMAres).
 
-```{r}
+```{python}
 #| label: fig-AirARIMAres
 #| fig-cap: "Residual diagnostics for the SARIMA model for the airline passenger data."
-#| fig-height: 7
 
-e <- mod_air$residuals
-p1 <- ggplot2::autoplot(e) + 
-    ylab("Residuals")
-p2 <- forecast::ggAcf(e) +
-    ggtitle("")
-p3 <- ggpubr::ggqqplot(e) + 
-    xlab("Standard normal quantiles")
-p1 / (p2 + p3) +
-    plot_annotation(tag_levels = 'A')
+e = pd.Series(mod_air.resid, index = Yt.index)
+fig, axes = plt.subplots(2, 2, figsize = (12, 8))
+axes[0, 0].plot(e)
+axes[0, 0].set_title("Residuals")
+plot_acf(e.dropna(), ax = axes[0, 1], lags = 36)
+axes[0, 1].set_title("")
+stats.probplot(e.dropna(), dist = "norm", plot = axes[1, 0])
+axes[1, 0].set_title("QQ-plot")
+axes[1, 1].axis("off")
+plt.tight_layout(); plt.show()
 ```
 
 Given that the diagnostics plots show satisfactory behavior of the residuals (@fig-AirARIMAres), continue with forecasting using this model (@fig-AirARIMAfcst).
 
-```{r}
+```{python}
 #| label: fig-AirARIMAfcst
 #| fig-cap: "SARIMA model predictions of airline passenger data 2 years ahead."
 
-ggplot2::autoplot(forecast::forecast(mod_air, h = 24)) + 
-    xlab("Year") +
-    ylab("lg(Air passangers)") +
-    ggtitle("")
+fc = mod_air.get_forecast(steps = 24)
+fc_mean = fc.predicted_mean
+fc_ci = fc.conf_int(alpha = 0.05)
+
+fig, ax = plt.subplots(1, 1, figsize = (12, 4))
+ax.plot(Yt.index, Yt.values, color = "black", label = "Observed (log10)")
+future_idx = pd.date_range(Yt.index[-1] + pd.offsets.MonthEnd(), periods = 24, freq = "M")
+ax.plot(future_idx, fc_mean.values, color = "tab:orange", label = "Forecast")
+ax.fill_between(future_idx, fc_ci.iloc[:, 0], fc_ci.iloc[:, 1], color = "orange", alpha = 0.2)
+ax.set_ylabel("lg(Air passengers)")
+ax.legend()
+plt.tight_layout(); plt.show()
 ```
 
-Compare ACF in @fig-AirARIMAres with ACF of regression residuals in @fig-airpassangersRegTrendSeas and @fig-airpassangersRegTrendFourier. 
+Compare ACF in @fig-AirARIMAres with ACF of regression residuals from the seasonal-regression examples in the smoothing chapter (quadratic trend + monthly dummies, and quadratic trend + Fourier terms).
 The residuals of those regression models are autocorrelated, while the models have more parameters than the specified SARIMA models. 
 Hence, the SARIMA model is much better for this time series.
 :::

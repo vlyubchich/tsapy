@@ -32,7 +32,15 @@ To render a single chapter while iterating:
 quarto render l01_regression.qmd
 ```
 
-Output is written to `docs/` as configured in `_quarto.yml`.
+Output is written to `_site/` as configured in `_quarto.yml` (not committed).
+
+## Publishing (GitHub Pages)
+
+Compiled output is not committed. `.github/workflows/publish.yml` renders the book on every push to `main` and deploys it to GitHub Pages.
+
+One-time setup on GitHub: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+
+The site is then available at `https://vlyubchich.github.io/tsapy/`.
 
 ## Authoring conventions (R → Python)
 
