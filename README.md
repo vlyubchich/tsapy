@@ -59,7 +59,7 @@ The site is then available at `https://vlyubchich.github.io/tsapy/`.
   - Annual series for modeling: use a `PeriodIndex` (e.g., `pd.PeriodIndex(df["Year"].astype(str), freq = "Y")`) so `statsmodels` can produce dated forecasts
   - Smoothing: `rolling(window, center=True).mean()` (moving average), `statsmodels.nonparametric.smoothers_lowess.lowess`, `statsmodels.tsa.seasonal.seasonal_decompose`/`STL`, `statsmodels.tsa.holtwinters.ExponentialSmoothing`
   - GAMs: `pygam.LinearGAM`/`pygam.GAM` with `gridsearch()` for smoothing parameter selection (in place of `mgcv::gam`)
-  - GARCH: `arch.arch_model`
+  - GARCH: `arch.arch_model(100 * returns, vol = "GARCH", p = 1, q = 1, dist = "t")` (in place of `fGarch::garchFit()`); fit returns in percent because the optimizer is unstable for small-scale data (this rescales `mu` by 100 and `omega` by 100²); standardized residuals with the results attribute `std_resid`; Engle's ARCH LM test with `statsmodels.stats.diagnostic.het_arch` (in place of `FinTS::ArchTest()`)
   - ACF/PACF: `plot_acf(x, zero=False, bartlett_confint=False)` (constant ±1.96/√n bounds like `forecast::ggAcf()`) and `plot_pacf(x, zero=False)`
   - Ljung–Box: `statsmodels.stats.diagnostic.acorr_ljungbox`
   - Causality: `statsmodels.tsa.stattools.grangercausalitytests`
@@ -78,7 +78,7 @@ The site is then available at `https://vlyubchich.github.io/tsapy/`.
 ## Current status
 
 - The project is configured to run with the Jupyter engine (`_quarto.yml`).
-- Reviewed and published (listed in `_quarto.yml`): `l01_regression.qmd`, `l02_tsintro.qmd`, `l03_smoothing.qmd`, `l04_arma.qmd`, `l05_arima.qmd`, appendices `s1_wls.qmd` and `s2_gls.qmd`.
-- Drafted in Python, pending review (commented out in `_quarto.yml`): `l06`–`l09`, `l12`, `l13`.
+- Reviewed and published (listed in `_quarto.yml`): `l01_regression.qmd`, `l02_tsintro.qmd`, `l03_smoothing.qmd`, `l04_arma.qmd`, `l05_arima.qmd`, `l06_garch.qmd`, appendices `s1_wls.qmd` and `s2_gls.qmd`.
+- Drafted in Python, pending review (commented out in `_quarto.yml`): `l07`–`l09`, `l12`, `l13`.
 - Not started (R placeholders only): `l10_causality.qmd`, `l11_panel.qmd`.
 - Chapters are translated in-place (keeping filenames) and uncommented in `_quarto.yml` once reviewed.

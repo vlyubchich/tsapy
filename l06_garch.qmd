@@ -1,34 +1,3 @@
----
-title: "Generalized Autoregressive Conditional Heteroskedasticity (GARCH) Models"
-jupyter: python3
-engine: jupyter
-format:
-    html:
-        code-fold: true
----
-
-```{python}
-#| echo: false
-import numpy as np
-import pandas as pd
-import matplotlib.pyplot as plt
-import seaborn as sns
-
-from pathlib import Path
-
-from statsmodels.graphics.tsaplots import plot_acf
-from statsmodels.stats.diagnostic import het_arch
-import scipy.stats as stats
-
-from arch import arch_model
-
-sns.set_theme(style = "whitegrid")
-np.set_printoptions(precision = 3)
-np.random.seed(123)
-
-DATA_DIR = Path("data")
-```
-
 # Generalized Autoregressive Conditional Heteroskedasticity (GARCH) Models {#sec-GARCH}
 
 The goal of this lecture is to introduce a class of models with conditional heteroskedasticity for stationary time series. 
@@ -48,6 +17,22 @@ You will be able to recognize the presence of such heteroskedasticity from graph
 
 [**Audio overview**](https://youtu.be/tIiAqhgC21E)
 
+```{python}
+#| echo: true
+
+import numpy as np
+import pandas as pd
+import seaborn as sns
+import matplotlib.pyplot as plt
+import pingouin as pg
+import statsmodels.api as sm
+from statsmodels.graphics.tsaplots import plot_acf
+from statsmodels.stats.diagnostic import het_arch
+from arch import arch_model
+
+sns.set_theme(style = "whitegrid")
+np.set_printoptions(precision = 3)
+```
 
 ## Introduction
 
@@ -85,40 +70,31 @@ The approximation $\ln(1+x) \approx x$ works when $x$ is close to zero, which is
 However, logarithmic returns are often preferred because in many applications their distribution is closer to normal compared to one of simple returns. 
 Also, log returns have infinite support (from $-\infty$ to $+\infty$) compared to simple returns that have a lower bound of $-1$.
 
-For an example calculation of log returns, see @fig-CAD.
+For an example calculation of log returns, see @fig-cad.
 
 ```{python}
-#| label: fig-CAD
-#| fig-cap: "CAD per USD daily noon exchange rates and log returns, from 2006-02-22 to 2016-02-22 (excluding bank holidays), obtained from Bank of Canada."
+#| label: fig-cad
+#| fig-cap: "CAD per USD daily noon exchange rates (A) and log returns (B), from 2006-02-22 to 2016-02-22 (excluding bank holidays), obtained from [Bank of Canada](https://www.bankofcanada.ca/rates/exchange/daily-exchange-rates-lookup/)."
 
-# Robustly read CAD.csv by detecting the header line "Date,USD"
-header_line = None
-with open(DATA_DIR / "CAD.csv", "r", encoding = "utf-8") as f:
-    for i, line in enumerate(f):
-        if line.strip() == "Date,USD":
-            header_line = i
-            break
+# Load data (stored in reverse chronological order) and calculate log returns
+CAD = pd.read_csv("data/CAD.csv", skiprows = 11, na_values = "Bank holiday",
+                  skipinitialspace = True, parse_dates = ["Date"], 
+                  index_col = "Date")
+CAD = CAD.dropna().sort_index()
+CAD["lnR"] = np.log(CAD["USD"]).diff()
+CAD = CAD.dropna()
 
-cad = pd.read_csv(
-    DATA_DIR / "CAD.csv",
-    skiprows = header_line,
-    header = 0,
-    names = ["Date", "USD"],
-    na_values = ["Bank holiday"],
-)
-# Clean and convert types
-cad["Date"] = pd.to_datetime(cad["Date"]).dt.tz_localize(None)
-cad["USD"] = pd.to_numeric(cad["USD"], errors = "coerce")
-cad = cad.dropna(subset = ["USD"]).sort_values("Date")
-cad["lnR"] = np.log(cad["USD"]).diff()
-cad = cad.dropna(subset = ["lnR"]).reset_index(drop = True)
-
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
-axes[0].plot(cad["Date"], cad["USD"], color = "black")
-axes[0].set_ylabel("CAD per USD")
-axes[1].plot(cad["Date"], cad["lnR"], color = "black")
-axes[1].set_ylabel("Log return")
-plt.tight_layout(); plt.show()
+fig, axes = plt.subplots(1, 2, figsize = (10, 4))
+axes[0].plot(CAD.index, CAD["USD"], color = 'black')
+axes[0].set_ylabel('CAD per USD')
+axes[0].set_title('A')
+axes[1].plot(CAD.index, CAD["lnR"], color = 'black')
+axes[1].set_ylabel('Log return')
+axes[1].set_title('B')
+for ax in axes:
+    ax.set_xlabel('Date')
+plt.tight_layout()
+plt.show()
 ```
 
 @Rydberg:2000 summarizes some important *stylized features* of financial return series, which have been repeatedly observed in all kinds of assets including stock prices, interest rates, and foreign exchange rates:
@@ -132,35 +108,43 @@ One possible explanation could be that trades react more strongly to negative in
 1. *Long-range dependence.* The returns themselves hardly show any autocorrelation, which, however, does not mean that they are independent. 
 Both squared returns and absolute returns often exhibit persistent autocorrelations indicating possible long-memory dependence in those series.
 
-@fig-CADACF is the simplest check for the presence of ARCH effects: when the time series is not autocorrelated but is autocorrelated if squared.
+@fig-cadacf is the simplest check for the presence of ARCH effects: when the time series is not autocorrelated but is autocorrelated if squared.
 
 ```{python}
-#| label: fig-CADACF
+#| label: fig-cadacf
 #| fig-cap: "ACF of log returns and squared log returns for USD/CAD exchange."
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
-plot_acf(cad["lnR"], ax = axes[0], lags = 36)
-axes[0].set_title("Log returns")
-plot_acf(np.square(cad["lnR"]), ax = axes[1], lags = 36)
-axes[1].set_title("(Log returns)^2")
-plt.tight_layout(); plt.show()
+fig, axes = plt.subplots(1, 2, figsize = (10, 4))
+plot_acf(CAD["lnR"], zero = False, bartlett_confint = False, ax = axes[0])
+axes[0].set_title('A) Log returns')
+plot_acf(CAD["lnR"]**2, zero = False, bartlett_confint = False, ax = axes[1])
+axes[1].set_title('B) (Log returns)$^2$')
+for ax in axes:
+    ax.set_xlabel('Lag (days)')
+    ax.set_ylabel('ACF')
+plt.tight_layout()
+plt.show()
 ```
 
-For comparison, see @fig-iidACF with similar plots for simulated i.i.d. series.
+For comparison, see @fig-iidacf with similar plots for simulated i.i.d. series.
 
 ```{python}
-#| label: fig-iidACF
-#| fig-cap: "ACF of simulated i.i.d. N(0,1) series."
+#| label: fig-iidacf
+#| fig-cap: "ACF of simulated i.i.d. $N(0,1)$ series."
 
 np.random.seed(1)
-iid = np.random.normal(size = cad.shape[0])
+iid = np.random.normal(size = len(CAD))
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
-plot_acf(iid, ax = axes[0], lags = 36)
-axes[0].set_title("iid")
-plot_acf(np.square(iid), ax = axes[1], lags = 36)
-axes[1].set_title("iid^2")
-plt.tight_layout(); plt.show()
+fig, axes = plt.subplots(1, 2, figsize = (10, 4))
+plot_acf(iid, zero = False, bartlett_confint = False, ax = axes[0])
+axes[0].set_title('A) iid')
+plot_acf(iid**2, zero = False, bartlett_confint = False, ax = axes[1])
+axes[1].set_title('B) iid$^2$')
+for ax in axes:
+    ax.set_xlabel('Lag')
+    ax.set_ylabel('ACF')
+plt.tight_layout()
+plt.show()
 ```
 
 
@@ -213,7 +197,6 @@ The approaches to selecting the orders $p$ and $q$ for GARCH include:
 * Using GARCH(1,1) by following @Hansen:Lunde:2005;
 * Using out-of-sample forecasts (comparing alternative model specifications on a testing set).
 
-
 ### Lagrange multiplier test
 
 The Lagrange multiplier (LM) test is equivalent to an $F$-test for the significance of the least squares regression on squared values:
@@ -247,33 +230,29 @@ which is asymptotically distributed under the null hypothesis as a $\chi^2$ dist
 
 ## Example: Testing ARCH effects in USD/CAD log returns 
 
-We have seen in @fig-CADACF the autocorrelation of squared log returns. 
+We have seen in @fig-cadacf the autocorrelation of squared log returns. 
 Now apply the formal LM test.
 
 ```{python}
 #| code-fold: false
 
 m = 12
-lm_stat, lm_pvalue, f_stat, f_pvalue = het_arch(cad["lnR"], nlags = m)
-{"LM_stat": lm_stat, "LM_pvalue": lm_pvalue, "F_stat": f_stat, "F_pvalue": f_pvalue, "lags": m}
+lm_stat, lm_pvalue, _, _ = het_arch(CAD["lnR"], nlags = m)
+print(f"Chi-squared = {lm_stat:.0f}, df = {m}, p-value = {lm_pvalue:.2g}")
 ```
 
-The LM test implemented in the function `FinTS::ArchTest()` detects the presence of ARCH effects (rejects the null hypothesis) when considering `r m` lags. 
-In base R, the same results can be obtained by running the $F$ test as follows:
+The LM test implemented in the function `statsmodels.stats.diagnostic.het_arch()` detects the presence of ARCH effects (rejects the null hypothesis) when considering `{python} m` lags. 
+The same results can be obtained by running the $F$ test for the regression in @eq-LMtregression as follows:
 
 ```{python}
 #| code-fold: false
 
-# Replicate the regression on squared returns (for intuition)
-Y = cad["lnR"].to_numpy() ** 2
-mat = np.column_stack([np.roll(Y, k) for k in range(0, m + 1)])
-mat = mat[m:, :]  # drop first m rows with rolled NaNs
-Y_reg = mat[:, 0]
-X_reg = mat[:, 1:]
-import statsmodels.api as sm
-X_reg_const = sm.add_constant(X_reg)
-ols_res = sm.OLS(Y_reg, X_reg_const).fit()
-ols_res.summary().tables[0]
+# Matrix of squared returns and their lags 1, ..., m
+X2 = CAD["lnR"]**2
+mat = pd.concat({f"lag{k}": X2.shift(k) for k in range(m + 1)}, axis = 1).dropna()
+mod = sm.OLS(mat["lag0"], sm.add_constant(mat.drop(columns = "lag0"))).fit()
+print(f"F = {mod.fvalue:.1f}, df = ({mod.df_model:.0f}, {mod.df_resid:.0f}), "
+      f"p-value = {mod.f_pvalue:.2g}")
 ```
 :::
 
@@ -282,108 +261,138 @@ ols_res.summary().tables[0]
 ## Example: GARCH model for USD/CAD log returns 
 
 Let's estimate a GARCH(1,1) model for these data, using the conditional ML method. 
-Note that `omega` in the results below is denoted $a_0$ in our equations (the intercept in the variance model):
+The returns are small numbers (of the order of $10^{-3}$), which makes the numerical optimization unstable, so we model the log returns expressed in percent, $100 X_t$. 
+Rescaling the data multiplies the estimate of the mean `mu` by 100 and the variance parameter `omega` by $100^2$, while the coefficients `alpha[1]` and `beta[1]` are unaffected. 
+Note that `omega` in the results below is denoted $a_0$ in our equations (the intercept in the variance model), `alpha[1]` is $a_1$, and `beta[1]` is $b_1$:
 
 ```{python}
 #| code-fold: false
 
-# Fit GARCH(1,1) with normal errors
-am = arch_model(cad["lnR"], mean = "constant", vol = "GARCH", p = 1, q = 1, dist = "normal")
-garch11 = am.fit(disp = "off")
+y = 100 * CAD["lnR"]
+garch11 = arch_model(y, mean = "Constant", vol = "GARCH", p = 1, q = 1).fit(disp = "off")
 garch11.summary()
 ```
 
 Next, we run diagnostics of the fitted model, i.e., whether the residuals $\varepsilon_{t}$ are white noise and are normally distributed. 
-The code `plot(garch11)` generates scatterplots, histograms, Q-Q plots, and ACF plots of the original data and the obtained residuals (@fig-garch11QQ). 
-Of course, the analysis can be performed also with separate commands. 
-For example, see the ACFs of the residuals (@fig-garch11ACF).
+The residuals $\varepsilon_{t}$ are the standardized residuals, i.e., the residuals of the mean equation divided by the estimated conditional standard deviation $\hat{\sigma}_t$. 
+The results method `plot()` shows the standardized residuals and the conditional standard deviation over time, and other plots can be produced with separate commands, such as the time series with the conditional standard deviations superimposed and the Q-Q plot of the standardized residuals (@fig-garch11qq) and the ACFs of the standardized residuals (@fig-garch11acf).
 
 ```{python}
-#| label: fig-garch11QQ
-#| fig-cap: "Selected diagnostics of the GARCH(1,1) model for the USD/CAD log returns."
+#| label: fig-garch11qq
+#| fig-cap: "Selected diagnostics of the GARCH(1,1) model for the USD/CAD log returns: the time series with two conditional standard deviations superimposed (A) and the Q-Q plot of standardized residuals (B)."
 
-resid = garch11.resid
-cond_vol = garch11.conditional_volatility
-std_resid = resid / cond_vol
+et = garch11.std_resid
+mu = garch11.params["mu"]
+sd = garch11.conditional_volatility
 
 fig, axes = plt.subplots(1, 2, figsize = (10, 4))
-stats.probplot(std_resid.dropna(), dist = "norm", plot = axes[0])
-axes[0].set_title("QQ-plot (normal)")
-axes[1].hist(std_resid.dropna(), bins = 40, color = "steelblue", alpha = 0.8)
-axes[1].set_title("Histogram of standardized resid")
-plt.tight_layout(); plt.show()
+axes[0].plot(y.index, y, color = 'grey', lw = 0.5)
+axes[0].plot(y.index, mu + 2 * sd, color = 'C0')
+axes[0].plot(y.index, mu - 2 * sd, color = 'C0')
+axes[0].set_xlabel('Date')
+axes[0].set_ylabel('Log return, %')
+axes[0].set_title('A')
+pg.qqplot(et, dist = 'norm', confidence = 0.95, ax = axes[1])
+axes[1].set_title('B')
+plt.tight_layout()
+plt.show()
 ```
 
 ```{python}
-#| label: fig-garch11ACF
+#| label: fig-garch11acf
 #| fig-cap: "ACF of residuals from the GARCH(1,1) model for the USD/CAD log returns."
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
-plot_acf(std_resid.dropna(), ax = axes[0], lags = 36)
-axes[0].set_title("Residuals")
-plot_acf(np.square(std_resid.dropna()), ax = axes[1], lags = 36)
-axes[1].set_title("Residuals^2")
-plt.tight_layout(); plt.show()
+fig, axes = plt.subplots(1, 2, figsize = (10, 4))
+plot_acf(et, zero = False, bartlett_confint = False, ax = axes[0])
+axes[0].set_title('A) Residuals')
+plot_acf(et**2, zero = False, bartlett_confint = False, ax = axes[1])
+axes[1].set_title('B) Residuals$^2$')
+for ax in axes:
+    ax.set_xlabel('Lag (days)')
+    ax.set_ylabel('ACF')
+plt.tight_layout()
+plt.show()
 ```
 
-Based on the plots, autocorrelations were effectively removed, but the assumption of normality is violated -- @fig-garch11QQ shows heavy and almost symmetric tails in the distribution of GARCH residuals.
+Based on the plots, autocorrelations were effectively removed, but the assumption of normality is violated -- @fig-garch11qq shows heavy and almost symmetric tails in the distribution of GARCH residuals.
 
-To account for the heavy tails, we change the conditional distribution from normal to the standardized Student $t$-distribution (see `?fGarch::std`).
+To account for the heavy tails, we change the conditional distribution from normal to the standardized Student $t$-distribution (`dist = "t"`; the distribution is scaled to have unit variance, and its degrees of freedom `nu` are estimated along with the other parameters).
 
 ```{python}
 #| code-fold: false
 
-# Fit GARCH(1,1) with Student-t errors
-am_t = arch_model(cad["lnR"], mean = "constant", vol = "GARCH", p = 1, q = 1, dist = "t")
-garch11t = am_t.fit(disp = "off")
+garch11t = arch_model(y, mean = "Constant", vol = "GARCH", p = 1, q = 1, 
+                      dist = "t").fit(disp = "off")
 garch11t.summary()
 ```
 
-Verify the diagnostics plots in @fig-garch11tQQ.
+Verify the diagnostics plots in @fig-garch11tqq.
 
 ```{python}
-#| label: fig-garch11tQQ
-#| fig-cap: "Selected diagnostics of the GARCH(1,1) model with standardized Student-t for the USD/CAD log returns."
+#| label: fig-garch11tqq
+#| fig-cap: "Selected diagnostics of the GARCH(1,1) model with the standardized Student-t distribution for the USD/CAD log returns: the time series with two conditional standard deviations superimposed (A), the Q-Q plot of standardized residuals (B), standardized residuals (C), and the ACF of squared standardized residuals (D)."
+#| fig-height: 7
 
-resid_t = garch11t.resid
-std_resid_t = resid_t / garch11t.conditional_volatility
+et = garch11t.std_resid
+mu = garch11t.params["mu"]
+sd = garch11t.conditional_volatility
 
-fig, axes = plt.subplots(2, 2, figsize = (12, 8))
-stats.probplot(std_resid_t.dropna(), dist = "t", sparams = (garch11t.params.get("nu", 8),), plot = axes[0, 0])
-axes[0, 0].set_title("QQ-plot (t)")
-axes[0, 1].hist(std_resid_t.dropna(), bins = 40, color = "steelblue", alpha = 0.8)
-axes[0, 1].set_title("Histogram (std resid)")
-plot_acf(std_resid_t.dropna(), ax = axes[1, 0], lags = 36)
-axes[1, 0].set_title("ACF resid")
-plot_acf(np.square(std_resid_t.dropna()), ax = axes[1, 1], lags = 36)
-axes[1, 1].set_title("ACF resid^2")
-plt.tight_layout(); plt.show()
+fig, axes = plt.subplots(2, 2, figsize = (10, 7))
+axes[0, 0].plot(y.index, y, color = 'grey', lw = 0.5)
+axes[0, 0].plot(y.index, mu + 2 * sd, color = 'C0')
+axes[0, 0].plot(y.index, mu - 2 * sd, color = 'C0')
+axes[0, 0].set_xlabel('Date')
+axes[0, 0].set_ylabel('Log return, %')
+axes[0, 0].set_title('A')
+
+pg.qqplot(et, dist = 't', sparams = (garch11t.params["nu"],), confidence = 0.95, 
+          ax = axes[0, 1])
+axes[0, 1].set_title('B')
+
+axes[1, 0].plot(et.index, et, color = 'black', lw = 0.5)
+axes[1, 0].set_xlabel('Date')
+axes[1, 0].set_ylabel('Standardized residuals')
+axes[1, 0].set_title('C')
+
+plot_acf(et**2, zero = False, bartlett_confint = False, ax = axes[1, 1])
+axes[1, 1].set_xlabel('Lag (days)')
+axes[1, 1].set_ylabel('ACF')
+axes[1, 1].set_title('D) Residuals$^2$')
+plt.tight_layout()
+plt.show()
 ```
 
 Now we can use the model for predictions (@fig-garch11tpred). 
 Few things to note here:
 
-* the model is 'self-contained' so we can just specify `n.ahead` for the number of steps to be predicted;
-* GARCH models are typically applied to long time series, so the argument `nx` limits the length of the plotted observed time series (by default only the most recent 25% of observations are plotted);
-* the argument `conf` specifies the confidence level, then the conditional distribution from the model is used to compute critical values for the interval forecasts. 
-Alternatively, one can specify the critical values manually with the argument `crit_val`.
-
-For more details, see `?fGarch::predict`.
+* the model is 'self-contained' so we can just specify `horizon` for the number of steps to be predicted;
+* GARCH models are typically applied to long time series, so we plot only the most recent 25% of the observed time series;
+* the interval forecasts are computed from the predicted mean and variance, using critical values from the conditional distribution of the model (here, the standardized Student $t$-distribution with the estimated `nu`).
 
 ```{python}
 #| label: fig-garch11tpred
-#| fig-cap: "Predictions using the GARCH(1,1) model for the USD/CAD log returns."
+#| fig-cap: "Predictions using the GARCH(1,1) model for the USD/CAD log returns, with 95% prediction intervals."
 
-fcast = garch11t.forecast(horizon = 30, reindex = False)
-mean_fc = fcast.mean.values[-1]
-var_fc = fcast.variance.values[-1]
+h = 30
+fcst = garch11t.forecast(horizon = h, reindex = False)
+mean = fcst.mean.iloc[0].to_numpy()
+sd = np.sqrt(fcst.variance.iloc[0].to_numpy())
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
-axes[0].plot(cad["Date"], cad["lnR"], color = "black")
-axes[0].set_title("Log returns")
-axes[1].plot(var_fc, color = "tab:orange")
-axes[1].set_title("Forecasted variance (h=1..30)")
-plt.tight_layout(); plt.show()
+# Critical values from the standardized t-distribution
+crit = garch11t.model.distribution.ppf([0.025, 0.975], garch11t.params["nu"])
+days = pd.bdate_range(y.index[-1], periods = h + 1)[1:]
+
+y_recent = y.iloc[-len(y) // 4:]
+fig, ax = plt.subplots(figsize = (8, 5))
+ax.plot(y_recent.index, y_recent, color = 'black', lw = 0.5)
+ax.fill_between(days, mean + crit[0] * sd, mean + crit[1] * sd,
+                color = 'C0', alpha = 0.3, label = '95% interval')
+ax.plot(days, mean, color = 'C0', label = 'Forecast')
+ax.set_xlabel('Date')
+ax.set_ylabel('Log return, %')
+ax.legend()
+plt.tight_layout()
+plt.show()
 ```
 :::
 
@@ -418,16 +427,17 @@ Below are the steps for such a more general case of analysis, adapted from Chapt
 1. Check the fitted model carefully and refine it if necessary.
 
 ::: {.callout-note}
-The joint estimation can be done in R using the function `fGarch::garchFit()` and specifying, e.g., `formula = ~ arma(2, 1) + garch(1, 1)`.
+The joint estimation can be done in Python with the function `arch_model()` by specifying an autoregressive mean equation, possibly with exogenous regressors, e.g., `arch_model(y, mean = "AR", lags = 2, vol = "GARCH", p = 1, q = 1)` or `arch_model(y, x = X, mean = "ARX", lags = 2, vol = "GARCH", p = 1, q = 1)`. 
+The package does not support moving average terms in the mean equation; an ARMA mean equation can be approximated with a higher-order AR model.
 :::
 
 
 ## Conclusion
 
 Whereas originated in financial analysis, GARCH models are becoming popular in other domains, including environmental science. 
-Note that alternatives exist for modeling volatility, including stochastic volatility models and regime-switching models.
+Note that close alternatives exist, for example, GAMLSS allows modeling different distributional parameters such as mean, scale, skewness, etc.
 
 GARCH effects are tested for and modeled *after* the mean (i.e., trend) and autocorrelations are removed. 
 Standard model selection techniques can be adapted to specify GARCH models.
 
-The Python `arch` package (used here) provides comprehensive GARCH family models with various distributions and diagnostic tools.
+In Python, the package `arch` (used here) provides GARCH models and many of their extensions (e.g., EGARCH, GJR-GARCH, TARCH, FIGARCH) with normal, Student $t$, skewed Student $t$, and generalized error conditional distributions.
