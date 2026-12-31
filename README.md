@@ -53,6 +53,7 @@ The site is then available at `https://vlyubchich.github.io/tsapy/`.
   - Durbin–Watson: `statsmodels.stats.stattools.durbin_watson(resid)`
   - Runs test: `statsmodels.sandbox.stats.runs.runstest_1samp(resid, cutoff="median", correction=False)` (median cutoff matches R's `lawstat`/`randtests`)
   - ARIMA/SARIMAX: `statsmodels.tsa.arima.model.ARIMA` or `pmdarima.auto_arima` (in place of `fable::ARIMA()`/`forecast::auto.arima()`); residual diagnostics with the results method `plot_diagnostics()`
+  - Seasonal ARIMA: `ARIMA(y, order = (p, d, q), seasonal_order = (P, D, Q, s))`; for `pmdarima.auto_arima(y, seasonal = True, m = s)`, pass `d` and `D` identified by the Box–Jenkins analysis when the default unit-root tests disagree with `forecast::auto.arima()`. With differencing, the first `d + s*D` residuals are initialization artifacts (e.g., `resid.iloc[0]` equals the first observation); drop them before custom residual plots
   - AR order selection: `statsmodels.tsa.ar_model.ar_select_order(y, maxlag, ic = "aic")` (in place of `ar()`); Yule–Walker estimates with `statsmodels.regression.linear_model.yule_walker`
   - Simulating ARMA processes: `ArmaProcess.from_coeffs(arcoefs, macoefs).generate_sample(nsample, burnin)` (in place of `arima.sim()`); theoretical ACF/PACF with the `ArmaProcess` methods `acf()`/`pacf()` (in place of `ARMAacf()`)
   - Annual series for modeling: use a `PeriodIndex` (e.g., `pd.PeriodIndex(df["Year"].astype(str), freq = "Y")`) so `statsmodels` can produce dated forecasts
@@ -77,7 +78,7 @@ The site is then available at `https://vlyubchich.github.io/tsapy/`.
 ## Current status
 
 - The project is configured to run with the Jupyter engine (`_quarto.yml`).
-- Reviewed and published (listed in `_quarto.yml`): `l01_regression.qmd`, `l02_tsintro.qmd`, `l03_smoothing.qmd`, `l04_arma.qmd`, appendices `s1_wls.qmd` and `s2_gls.qmd`.
-- Drafted in Python, pending review (commented out in `_quarto.yml`): `l05`–`l09`, `l12`, `l13`.
+- Reviewed and published (listed in `_quarto.yml`): `l01_regression.qmd`, `l02_tsintro.qmd`, `l03_smoothing.qmd`, `l04_arma.qmd`, `l05_arima.qmd`, appendices `s1_wls.qmd` and `s2_gls.qmd`.
+- Drafted in Python, pending review (commented out in `_quarto.yml`): `l06`–`l09`, `l12`, `l13`.
 - Not started (R placeholders only): `l10_causality.qmd`, `l11_panel.qmd`.
 - Chapters are translated in-place (keeping filenames) and uncommented in `_quarto.yml` once reviewed.
