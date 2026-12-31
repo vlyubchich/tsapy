@@ -22,7 +22,7 @@ book:
         - index.qmd
         - l01_regression.qmd
         - l02_tsintro.qmd
-        # - l03_smoothing.qmd
+        - l03_smoothing.qmd
         # - l04_arma.qmd
         # - l05_arima.qmd
         # - l06_garch.qmd

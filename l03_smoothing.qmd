@@ -1,40 +1,4 @@
----
-title: "Smoothing, Detrending, and Deseasonalizing"
-format: html
-jupyter: python3
----
-
 # Smoothing, Detrending, and Deseasonalizing
-
-```{python}
-#| echo: true
-
-import numpy as np
-import pandas as pd
-import seaborn as sns
-import matplotlib.pyplot as plt
-
-from pathlib import Path
-
-# Statsmodels utilities
-from statsmodels.nonparametric.smoothers_lowess import lowess
-from statsmodels.tsa.seasonal import STL
-from statsmodels.tsa.holtwinters import (
-    SimpleExpSmoothing,
-    ExponentialSmoothing,
-    Holt,
-)
-from statsmodels.tsa.stattools import acf
-from statsmodels.graphics.tsaplots import plot_acf
-import statsmodels.api as sm
-import statsmodels.formula.api as smf
-
-sns.set_theme(style = "whitegrid")
-np.set_printoptions(precision = 3)
-np.random.seed(123)
-
-DATA_DIR = Path("data")
-```
 
 The goal of this lecture is to learn a variety of methods used for *trend visualization* (such that make a trend in noisy data more apparent), *trend modeling* (such that can help us to come up with 'an equation' for the trend, which could be further studied or used for interpolation, forecasting, or detrending), and *detrending* (just to remove trend from the series, with or without modeling it). 
 You should be able to choose a method based on the goals of your analysis. 
@@ -55,6 +19,27 @@ We will start with simple and widely used methods that can be further combined i
 * Chapter 5 in @Kirchgassner:Wolters:2007 (optional)
 
 [**Audio overview**](https://youtu.be/4wRqXcOcBtY)
+
+```{python}
+#| echo: true
+
+import numpy as np
+import pandas as pd
+import seaborn as sns
+import matplotlib.pyplot as plt
+import statsmodels.api as sm
+import statsmodels.formula.api as smf
+from statsmodels.graphics.tsaplots import plot_acf
+from statsmodels.nonparametric.smoothers_lowess import lowess
+from statsmodels.tsa.filters.filtertools import convolution_filter
+from statsmodels.tsa.holtwinters import ExponentialSmoothing, Holt, SimpleExpSmoothing
+from statsmodels.tsa.seasonal import STL, seasonal_decompose
+from patsy import dmatrix
+from pygam import GAM, LinearGAM, s
+
+sns.set_theme(style = "whitegrid")
+np.set_printoptions(precision = 3)
+```
 
 
 ## Introduction
@@ -111,53 +96,76 @@ Note that the above approximation is correct if the average value of $\epsilon_{
 
 ::: {.callout-note icon=false}
 
-## Example: Synthetic monthly sales (Shampoo-like) plots
+## Example: Shampoo plots
 
-@fig-shampoo shows a synthetic monthly sales series (36 months) constructed as a smooth upward trend with random noise. The series does not exhibit strong seasonality, so we will treat it as non-seasonal and apply @eq-movav.
+@fig-shampoo shows a time series plot of monthly shampoo sales. 
+While the data are monthly, the seasonal component is not visible:
+
+* no strong periodicity in the time series plot;
+* the ACF at seasonal lag (1 year) is not significant.
+
+Therefore, we apply @eq-movav treating the shampoo time series as non-seasonal data.
 
 ```{python}
 #| code-fold: false
+
+# Monthly shampoo sales over three years [@Makridakis:etal:1998]
+shampoo_data = pd.read_csv("data/shampoo.csv")
+shampoo_data.pivot(index = "year", columns = "month", values = "sales")
+```
+
+```{python}
+#| code-fold: false
+
+# Time in decimal years: 1, 1 + 1/12, ..., 3 + 11/12
+shampoo = pd.Series(shampoo_data["sales"].to_numpy(),
+                    index = shampoo_data["year"] + (shampoo_data["month"] - 1) / 12)
+```
+
+```{python}
 #| label: fig-shampoo
-#| fig-cap: "Synthetic Shampoo-like series and its ACF."
+#| fig-cap: "Monthly shampoo sales over three years and a corresponding sample ACF."
 
-# Create a synthetic "shampoo-like" monthly series (36 months)
-idx = pd.period_range(start = "1958-01", periods = 36, freq = "M").to_timestamp()
-t = np.arange(36)
-sales = 20 + 0.6 * t + np.random.normal(scale = 3.0, size = t.size)
-shampoo = pd.Series(sales, index = idx, name = "Sales")
+fig, axes = plt.subplots(1, 2, figsize = (10, 4))
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
-axes[0].plot(shampoo.index, shampoo.values, color = "grey")
-axes[0].set_xlabel("Year")
-axes[0].set_ylabel("Sales")
-axes[0].set_title("A")
-plot_acf(shampoo.dropna(), ax = axes[1])
-axes[1].set_xlabel("Lag (months)")
-axes[1].set_title("B")
-plt.tight_layout(); plt.show()
+axes[0].plot(shampoo.index, shampoo, color = 'grey')
+axes[0].set_xlabel('Year')
+axes[0].set_ylabel('Sales')
+axes[0].set_title('A')
+
+plot_acf(shampoo, lags = 24, zero = False, bartlett_confint = False, ax = axes[1])
+axes[1].set_xlabel('Lag (months)')
+axes[1].set_ylabel('ACF')
+axes[1].set_title('B')
+
+plt.tight_layout()
+plt.show()
 ```
 :::
 
-There are multiple ways to calculate moving averages in R, and formulas for $W_t$ may vary. 
-If using someone's else functions, remember to read the help files or source code to find out the exact formula in place of @eq-movav. 
+There are multiple ways to calculate moving averages, and formulas for $W_t$ may vary. 
+If using someone's else functions, remember to read the documentation or source code to find out the exact formula in place of @eq-movav. 
 Below are some examples.
 
-::: {.callout-note}
-The package `forecast` is now retired in favor of the package `fable`.
-:::
-
-In Python, a centered moving average with an odd window size is obtained with `pandas.Series.rolling(window, center = True).mean()`. A trailing (non-centered) moving average uses `center = False`.
+In pandas, moving averages are calculated using rolling windows. 
+The method `rolling()` with an odd `window` size and `center = True` corresponds exactly to our definitions in @eq-movav:
 
 ```{python}
 #| code-fold: false
 
 window_size = 5
-ma_centered = shampoo.rolling(window = window_size, center = True).mean()
-ma_trailing = shampoo.rolling(window = window_size, center = False).mean()
-ma_centered.head(8), ma_trailing.head(8)
+shampoo.rolling(window = window_size, center = True).mean().to_numpy()
 ```
 
-See @fig-shampoo-movavg for the effect of different window sizes.
+With the default `center = False`, the window includes the current and `window - 1` previous observations, i.e., the moving average is calculated using only the last `window` data points (one-sided moving average):
+
+```{python}
+#| code-fold: false
+
+shampoo.rolling(window = window_size).mean().to_numpy()
+```
+
+See @fig-shampoo-movavg and @fig-shampoo-movavg2 for the effects of the window size.
 
 ::: {.callout-note icon=false}
 
@@ -165,23 +173,46 @@ See @fig-shampoo-movavg for the effect of different window sizes.
 
 ```{python}
 #| label: fig-shampoo-movavg
-#| fig-cap: "Shampoo-like sales smoothed with centered and non-centered moving averages."
+#| fig-cap: "Shampoo sales over three years smoothed with *centered* moving average filters, where the window size is $w = 2q+1$."
 
-fig, axes = plt.subplots(2, 2, figsize = (12, 8))
-qs = [1, 2, 3, 5]
-for ax, q in zip(axes.flatten(), qs):
+fig, axes = plt.subplots(2, 2, figsize = (10, 7), sharex = True, sharey = True)
+
+for ax, q, tag in zip(axes.flatten(), [1, 2, 3, 5], 'ABCD'):
     w = 2 * q + 1
-    ax.plot(shampoo.index, shampoo.values, color = "grey", alpha = 0.7)
-    ax.plot(shampoo.index,
-            shampoo.rolling(window = w, center = True).mean(),
-            color = "tab:blue", linewidth = 1.5, label = f"centered w={w}")
-    ax.plot(shampoo.index,
-            shampoo.rolling(window = w, center = False).mean(),
-            color = "tab:orange", linewidth = 1.2, linestyle = "--",
-            label = f"trailing w={w}")
-    ax.set_title(f"q = {q} (window = {w})")
-    ax.legend()
-plt.tight_layout(); plt.show()
+    Wt = shampoo.rolling(window = w, center = True).mean()
+    ax.plot(shampoo.index, shampoo, color = 'grey')
+    ax.plot(Wt.index, Wt, color = 'C0', linewidth = 2)
+    ax.set_title(f'{tag}) q = {q} (window = {w})')
+
+for ax in axes[1]:
+    ax.set_xlabel('Year')
+for ax in axes[:, 0]:
+    ax.set_ylabel('Sales')
+
+plt.tight_layout()
+plt.show()
+```
+
+```{python}
+#| label: fig-shampoo-movavg2
+#| fig-cap: "Shampoo sales over three years smoothed with *non-centered* moving average filters, where the window size is $w = 2q+1$."
+
+fig, axes = plt.subplots(2, 2, figsize = (10, 7), sharex = True, sharey = True)
+
+for ax, q, tag in zip(axes.flatten(), [1, 2, 3, 5], 'ABCD'):
+    w = 2 * q + 1
+    Wt = shampoo.rolling(window = w).mean()
+    ax.plot(shampoo.index, shampoo, color = 'grey')
+    ax.plot(Wt.index, Wt, color = 'C0', linewidth = 2)
+    ax.set_title(f'{tag}) q = {q} (window = {w})')
+
+for ax in axes[1]:
+    ax.set_xlabel('Year')
+for ax in axes[:, 0]:
+    ax.set_ylabel('Sales')
+
+plt.tight_layout()
+plt.show()
 ```
 :::
 
@@ -214,46 +245,47 @@ Let $\hat{M}^*_t$ be the corrected trend estimate.
 For the multiplicative case, replace subtractions with *divisions* and let the *product* of $\hat{S}^*_t$ be 1 within each seasonal period.
 :::
 
-The above algorithm is implemented in `stats::decompose()`, but its main disadvantage is in the centered moving average filter used to estimate $M_t$ that does not produce smoothed values for the most recent observations. 
+The above algorithm is implemented in `statsmodels.tsa.seasonal.seasonal_decompose()`, but its main disadvantage is in the centered moving average filter used to estimate $M_t$ that does not produce smoothed values for the most recent observations. 
 We can elaborate this algorithm, first, by using different estimators for $M_t$; second, by also replacing estimators for $S_t$ (e.g., see the next section).
 
 ::: {.callout-note icon=false}
 
 ## Example: Secchi depth automatic (simple moving average-based) decomposition
 
-Consider monthly data of Secchi disk depth measured at station CB1.1 in Chesapeake Bay (@fig-Secchi), with the decomposition in @fig-SecchiDecompose.
+Consider monthly data of Secchi disk depth measured at station CB1.1 in Chesapeake Bay (@fig-secchi), with the decomposition in @fig-secchidecompose.
 
 ```{python}
-#| label: fig-Secchi
+#| label: fig-secchi
 #| fig-cap: "Monthly average Secchi disk depth at station CB1.1 and its ACF."
 
-secchi_df = pd.read_csv(DATA_DIR / "Secchi_CB1.1.csv")
-# Build a monthly DateTimeIndex from Year and Month
-secchi_df["Date"] = pd.to_datetime(dict(year = secchi_df["Year"],
-                                        month = secchi_df["Month"], day = 1))
-Secchi = pd.Series(secchi_df["Value"].values,
-                   index = secchi_df["Date"], name = "Secchi")
+secchi_data = pd.read_csv("data/Secchi_CB1.1.csv")
+dates = pd.to_datetime(secchi_data[["Year", "Month"]].assign(Day = 1))
+Secchi = pd.Series(secchi_data["Value"].to_numpy(), index = dates).asfreq("MS")
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
-axes[0].plot(Secchi.index, Secchi.values, color = "grey")
-axes[0].set_xlabel("Year")
-axes[0].set_ylabel("Secchi depth (m)")
-axes[0].set_title("A")
-plot_acf(Secchi.dropna(), ax = axes[1])
-axes[1].set_xlabel("Lag (months)")
-axes[1].set_title("B")
-plt.tight_layout(); plt.show()
+fig, axes = plt.subplots(1, 2, figsize = (10, 4))
+
+axes[0].plot(Secchi.index, Secchi, color = 'grey')
+axes[0].set_xlabel('Year')
+axes[0].set_ylabel('Secchi depth (m)')
+axes[0].set_title('A')
+
+plot_acf(Secchi, lags = 24, zero = False, bartlett_confint = False, ax = axes[1])
+axes[1].set_xlabel('Lag (months)')
+axes[1].set_ylabel('ACF')
+axes[1].set_title('B')
+
+plt.tight_layout()
+plt.show()
 ```
 
 ```{python}
-#| label: fig-SecchiDecompose
+#| label: fig-secchidecompose
 #| fig-cap: "Trend-seasonal decomposition of monthly average Secchi disk depth at station CB1.1."
 
-stl = STL(Secchi.dropna(), period = 12)
-res = stl.fit()
-
-fig = res.plot()
-plt.tight_layout(); plt.show()
+fig = seasonal_decompose(Secchi, model = "additive", period = 12).plot()
+fig.set_size_inches(8, 7)
+plt.tight_layout()
+plt.show()
 ```
 :::
 
@@ -261,66 +293,71 @@ plt.tight_layout(); plt.show()
 
 ## Example: Secchi depth manual simple moving average smoothing
 
-To replicate the behavior of the function `stats::decompose()` or tune the outputs, use the following code. 
-For example, @fig-SecchiDecompose shows a wiggly trend that we might want to smooth more, using a bigger window, such as 24 months instead of 12 months.
+To replicate the behavior of the function `seasonal_decompose()` or tune the outputs, use the following code. 
+For example, @fig-secchidecompose shows a wiggly trend that we might want to smooth more, using a bigger window, such as 24 months instead of 12 months.
+The function `convolution_filter()` applies the weights from @eq-movavEven and returns missing values at the ends of the series where the centered window is incomplete.
 
 ```{python}
 #| code-fold: false
 
-Yt = Secchi.copy()
-window_size = 24  # 2 years for monthly data
-
-# 1) Initial trend estimate using centered moving average with half-weights at ends
-weights = np.r_[0.5, np.ones(window_size - 1), 0.5] / window_size
-Mt = pd.Series(
-    np.convolve(Yt.fillna(method = "pad"), weights, mode = "same"),
-    index = Yt.index,
-)
-
-# 2) Estimate seasonal component and correct to sum to 0 within each year
+Yt = Secchi
 month = Yt.index.month
-St = pd.Series(Yt.values - Mt.values, index = Yt.index).groupby(month).mean()
-St_star = St - St.mean()
 
-# 3) Refined trend estimate (deseasonalize and smooth again)
-Yt_deseas = Yt.values - np.array([St_star[m] for m in month])
-Mt_star = pd.Series(
-    np.convolve(pd.Series(Yt_deseas).fillna(method = "pad"), weights, mode = "same"),
-    index = Yt.index,
-)
+# 1. Initial trend estimate
+window_size = 24
+weights = np.r_[0.5, np.ones(window_size - 1), 0.5] / window_size
+Mt = convolution_filter(Yt, weights, nsides = 2)
 
-# 4) Noise
-et = Yt - Mt_star - np.array([St_star[m] for m in month])
+# 2. Estimate of the seasonality, corrected to sum up to 0
+St = (Yt - Mt).groupby(month).mean()
+print(St)
+print(St.sum())
+St_star = St - St.sum() / 12
+print(St_star.sum())
+
+# Seasonal estimates matched to each time point
+St_star_t = pd.Series(St_star.loc[month].to_numpy(), index = Yt.index)
+
+# 3. Refined trend estimate
+Mt_star = convolution_filter(Yt - St_star_t, weights, nsides = 2)
+
+# 4. Noise
+et = Yt - Mt_star - St_star_t
 ```
 
-See @fig-SecchiDeseasMA for the results.
+See @fig-secchideseasma for the results.
 
 ```{python}
-#| label: fig-SecchiDeseasMA
+#| label: fig-secchideseasma
 #| fig-cap: "Detrending using simple moving average and deseasonalizing the Secchi depth data."
 
-fig, axes = plt.subplots(2, 2, figsize = (12, 8))
+def plot_trend_seasonal(Yt, Mt_star, St_star_t, et):
+    """Plot the trend, trend + seasonality, residuals, and ACF of residuals."""
+    fig, axes = plt.subplots(2, 2, figsize = (10, 7))
 
-# A: Trend estimate
-axes[0, 0].plot(Secchi.index, Secchi.values, color = "grey")
-axes[0, 0].plot(Mt_star.index, Mt_star.values, color = "tab:blue", linewidth = 1.5)
-axes[0, 0].set_title("A: Trend estimate: Mt_star")
+    axes[0, 0].plot(Yt.index, Yt, color = 'grey')
+    axes[0, 0].plot(Mt_star.index, Mt_star, color = 'C0', linewidth = 2)
+    axes[0, 0].set_ylabel('Secchi depth (m)')
+    axes[0, 0].set_title('A) Trend estimate: Mt_star')
 
-# B: Final trend-cycle
-trend_cycle = Mt_star.values + np.array([St_star[m] for m in month])
-axes[0, 1].plot(Secchi.index, Secchi.values, color = "grey")
-axes[0, 1].plot(Secchi.index, trend_cycle, color = "tab:blue", linewidth = 1.5)
-axes[0, 1].set_title("B: Final trend-cycle: Mt_star + St_star")
+    axes[0, 1].plot(Yt.index, Yt, color = 'grey')
+    axes[0, 1].plot(Mt_star.index, Mt_star + St_star_t, color = 'C0', linewidth = 2)
+    axes[0, 1].set_ylabel('Secchi depth (m)')
+    axes[0, 1].set_title('B) Final trend-cycle: Mt_star + St_star')
 
-# C: Residuals
-axes[1, 0].plot(Secchi.index, et.values)
-axes[1, 0].set_title("C: Residuals: et")
+    axes[1, 0].plot(et.index, et)
+    axes[1, 0].set_xlabel('Year')
+    axes[1, 0].set_title('C) Residuals: et')
 
-# D: ACF of residuals
-plot_acf(et.dropna(), ax = axes[1, 1])
-axes[1, 1].set_title("D: ACF of residuals")
+    plot_acf(et.dropna(), lags = 24, zero = False, bartlett_confint = False, ax = axes[1, 1])
+    axes[1, 1].set_xlabel('Lag (months)')
+    axes[1, 1].set_ylabel('ACF')
+    axes[1, 1].set_title('D) ACF of residuals')
 
-plt.tight_layout(); plt.show()
+    plt.tight_layout()
+    plt.show()
+
+plot_trend_seasonal(Yt, Mt_star, St_star_t, et)
 ```
 :::
 
@@ -344,39 +381,42 @@ The $\boldsymbol{W}^*$ is a diagonal matrix conforming to $\boldsymbol{X}^*$, wi
 1. Repeat Steps 2--4 for each $t_0 = 1,\dots,n$.
 
 By selecting large bandwidth $f$ in the lowess algorithm, we can obtain greater smoothing (see @fig-lowess).
+In the function `statsmodels.nonparametric.smoothers_lowess.lowess()`, the bandwidth is set with the argument `frac`, and the argument `it = 0` turns off the additional robustifying iterations, so the algorithm is exactly as described above.
 
 ```{python}
 #| label: fig-lowess
-#| fig-cap: "Lowess illustration on a synthetic smooth + noise series."
+#| fig-cap: "A lowess illustration, adapted from @Berk:2016."
 
-# Synthetic smooth + noise series
-Tn = 120
-idx2 = pd.period_range("2000-01", periods = Tn, freq = "M").to_timestamp()
-x = np.linspace(0, 4 * np.pi, Tn)
-y = 2 + np.sin(x) + 0.4 * np.random.normal(size = Tn)
-ser = pd.Series(y, index = idx2)
+WWWusage = pd.read_csv("data/WWWusage.csv", index_col = "minute")["users"]
 
-fig, axes = plt.subplots(2, 2, figsize = (12, 8))
-spans = [0.1, 0.3, 0.5, 0.75]
-for ax, s in zip(axes.flatten(), spans):
-    ax.plot(ser.index, ser.values, color = "grey")
-    lw = lowess(ser.values, np.arange(Tn), frac = s, return_sorted = False)
-    ax.plot(ser.index, lw, color = "tab:blue")
-    ax.set_title(f"span = {s}")
-plt.tight_layout(); plt.show()
+fig, axes = plt.subplots(2, 2, figsize = (10, 7), sharex = True, sharey = True)
+
+for ax, span, tag in zip(axes.flatten(), [0.1, 0.3, 0.5, 0.75], 'ABCD'):
+    smooth = lowess(WWWusage, WWWusage.index, frac = span, it = 0, return_sorted = False)
+    ax.plot(WWWusage.index, WWWusage, color = 'grey')
+    ax.plot(WWWusage.index, smooth, color = 'C0', linewidth = 2)
+    ax.set_title(f'{tag}) span = {span}')
+
+for ax in axes[1]:
+    ax.set_xlabel('Minute')
+for ax in axes[:, 0]:
+    ax.set_ylabel('Users')
+
+plt.tight_layout()
+plt.show()
 ```
 
 ::: {.callout-note}
-The function `ggplot2::geom_smooth()` has the default setting `se = TRUE` that produces a confidence interval around the smooth. 
+Smoothers are often plotted with a confidence interval around the smooth. 
 In time series applications, autocorrelated residuals may lead to underestimated standard errors and incorrect (typically, too narrow) confidence intervals. 
-Hence, we set `se = FALSE`. 
+Hence, we do not show such intervals here. 
 For testing the significance of the identified trends, see lectures on trend testing (detection).
 :::
 
 
 ### Lowess smoothing for seasonal data
 
-Now use the Secchi time series (@fig-Secchi) and implement the procedure of detrending and deseasonalizing from @sec-movavgSeas, but replace the simple moving average estimates of $M_t$ with lowess estimates.
+Now use the Secchi time series (@fig-secchi) and implement the procedure of detrending and deseasonalizing from @sec-movavgSeas, but replace the simple moving average estimates of $M_t$ with lowess estimates.
 
 ::: {.callout-note icon=false}
 
@@ -385,55 +425,72 @@ Now use the Secchi time series (@fig-Secchi) and implement the procedure of detr
 ```{python}
 #| code-fold: false
 
-Yt = Secchi.copy()
-Tn = Yt.shape[0]
-tnum = np.arange(Tn)
-mon = Yt.index.month
+Yt = Secchi
+t = np.arange(1, len(Yt) + 1)
+month = Yt.index.month
 
-# 1) Initial trend estimate via LOWESS
-Mt = pd.Series(lowess(Yt.values, tnum, frac = 0.25, return_sorted = False), index = Yt.index)
+# 1. Initial trend estimate
+Mt = pd.Series(lowess(Yt, t, frac = 0.25, it = 0, return_sorted = False), index = Yt.index)
 
-# 2) Seasonality estimate, corrected to sum to 0
-St = pd.Series(Yt.values - Mt.values, index = Yt.index).groupby(mon).mean()
-St_star = St - St.mean()
+# 2. Estimate of the seasonality, corrected to sum up to 0
+St = (Yt - Mt).groupby(month).mean()
+print(St)
+print(St.sum())
+St_star = St - St.sum() / 12
+print(St_star.sum())
 
-# 3) Refined trend estimate on deseasonalized series
-Y_deseas = Yt.values - np.array([St_star[m] for m in mon])
-Mt_star = pd.Series(lowess(Y_deseas, tnum, frac = 0.25, return_sorted = False), index = Yt.index)
+# Seasonal estimates matched to each time point
+St_star_t = pd.Series(St_star.loc[month].to_numpy(), index = Yt.index)
 
-# 4) Noise
-et = Yt - Mt_star - np.array([St_star[m] for m in mon])
+# 3. Refined trend estimate
+Mt_star = pd.Series(lowess(Yt - St_star_t, t, frac = 0.25, it = 0, return_sorted = False),
+                    index = Yt.index)
+
+# 4. Noise
+et = Yt - Mt_star - St_star_t
 ```
 
-See @fig-SecchiDeseas for the results.
+See @fig-secchideseas for the results.
 
 ```{python}
-#| label: fig-SecchiDeseas
+#| label: fig-secchideseas
 #| fig-cap: "Detrending using lowess and deseasonalizing the Secchi depth data."
 
-fig, axes = plt.subplots(2, 2, figsize = (12, 8))
-
-axes[0, 0].plot(Secchi.index, Secchi.values, color = "grey")
-axes[0, 0].plot(Mt_star.index, Mt_star.values, color = "tab:blue", linewidth = 1.5)
-axes[0, 0].set_title("A: Trend estimate: Mt_star")
-
-trend_cycle2 = Mt_star.values + np.array([St_star[m] for m in mon])
-axes[0, 1].plot(Secchi.index, Secchi.values, color = "grey")
-axes[0, 1].plot(Secchi.index, trend_cycle2, color = "tab:blue", linewidth = 1.5)
-axes[0, 1].set_title("B: Final trend-cycle: Mt_star + St_star")
-
-axes[1, 0].plot(Secchi.index, et.values)
-axes[1, 0].set_title("C: Residuals: et")
-
-plot_acf(et.dropna(), ax = axes[1, 1])
-axes[1, 1].set_title("D: ACF of residuals")
-
-plt.tight_layout(); plt.show()
+plot_trend_seasonal(Yt, Mt_star, St_star_t, et)
 ```
 
-Alternatively, STL can be configured to target smoother trends or differently smoothed seasonal patterns. 
-See the earlier STL example for a comparable automated decomposition approach in Python.
+In @fig-secchideseas2, we use the seasonal-trend decomposition based on lowess (STL) implemented in `statsmodels.tsa.seasonal.STL`, forced to have approximately the same values as we used in the steps above and as shown in @fig-secchideseas. 
+Hence, @fig-secchideseas and @fig-secchideseas2 are similar. 
+However, STL is more flexible -- it also automatically smooths the seasonal component (across Januaries, across Februaries, etc.) -- and can provide finer estimates (see @fig-secchideseas3).
+
+```{python}
+#| label: fig-secchideseas2
+#| fig-cap: "Detrending and deseasonalizing the Secchi depth data using lowess within STL forced to behave similarly to @fig-secchideseas."
+
+# Span we used above (the fraction)
+span = 0.25
+
+# Window size in number of lags (observations), must be odd
+w = int(span * len(Secchi) / 2)
+w = w + 1 if w % 2 == 0 else w
+
+# A very large seasonal window with a constant (degree 0) seasonal smoother
+# gives the same seasonal values every year
+D = STL(Yt, period = 12, seasonal = 10 * len(Yt) + 1, seasonal_deg = 0, trend = w).fit()
+
+plot_trend_seasonal(Yt, D.trend, D.seasonal, D.resid)
+```
+
+```{python}
+#| label: fig-secchideseas3
+#| fig-cap: "Detrending and deseasonalizing the Secchi depth data using lowess within STL with a smoothly changing seasonal component."
+
+D = STL(Yt, period = 12, seasonal = 25, seasonal_deg = 1, trend = w).fit()
+
+plot_trend_seasonal(Yt, D.trend, D.seasonal, D.resid)
+```
 :::
+
 
 
 ## Exponential smoothing
@@ -460,7 +517,7 @@ $$
 the updating equation is
 $$
 \begin{split}
-\hat{M}_1 &= Y_1\\
+\hat{M}_1 &= Y_1\
 \hat{M}_t &= \alpha Y_t + (1 - \alpha) \hat{M}_{t - 1}
 \end{split}
 $$
@@ -496,7 +553,7 @@ $$
 Usually, the initial (starting) values are
 $$
 \begin{split}
-a_{1} & = Y_{2}, \\
+a_{1} & = Y_{2}, \
 b_{1} & = Y_{2} - Y_{1}.
 \end{split}
 $$
@@ -509,27 +566,34 @@ See an example in @fig-shampoo-ses.
 
 ```{python}
 #| label: fig-shampoo-ses
-#| fig-cap: "Shampoo-like sales smoothed with Simple Exp. Smoothing and Holt's method."
+#| fig-cap: "Shampoo sales over three years smoothed with different exponential smoothing filters."
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
+y = shampoo.to_numpy()
 
-# Simple Exponential Smoothing with fixed alpha
-for alpha, c in [(0.3, "tab:blue"), (0.7, "tab:orange")]:
-    ses = SimpleExpSmoothing(shampoo, initialization_method = "heuristic").fit(smoothing_level = alpha, optimized = False)
-    axes[0].plot(shampoo.index, shampoo.values, color = "grey", alpha = 0.4)
-    axes[0].plot(shampoo.index, ses.fittedvalues, color = c, linewidth = 1.5, label = f"alpha={alpha}")
-axes[0].set_title("Simple Exponential Smoothing")
-axes[0].legend()
+fig, axes = plt.subplots(1, 2, figsize = (10, 4), sharey = True)
 
-# Holt's method with fixed (alpha, beta)
-for alpha, beta, c in [(0.3, 0.3, "tab:blue"), (0.7, 0.7, "tab:orange")]:
-    holt = Holt(shampoo, initialization_method = "heuristic").fit(smoothing_level = alpha, smoothing_trend = beta, optimized = False)
-    axes[1].plot(shampoo.index, shampoo.values, color = "grey", alpha = 0.4)
-    axes[1].plot(shampoo.index, holt.fittedvalues, color = c, linewidth = 1.5, label = f"(alpha,beta)=({alpha},{beta})")
-axes[1].set_title("Holt's Method")
-axes[1].legend()
+axes[0].plot(shampoo.index, y, color = 'grey')
+for alpha, clr in zip([0.3, 0.7], ['C0', 'C3']):
+    m = SimpleExpSmoothing(y, initialization_method = "known", initial_level = y[0])
+    fit = m.fit(smoothing_level = alpha, optimized = False)
+    axes[0].plot(shampoo.index, fit.fittedvalues, color = clr, linewidth = 2, label = f'{alpha}')
+axes[0].legend(title = 'α')
+axes[0].set_xlabel('Year')
+axes[0].set_ylabel('Sales')
+axes[0].set_title('A) Simple exponential smoothing')
 
-plt.tight_layout(); plt.show()
+axes[1].plot(shampoo.index, y, color = 'grey')
+for alpha, clr in zip([0.3, 0.7], ['C0', 'C3']):
+    m = Holt(y, initialization_method = "heuristic")
+    fit = m.fit(smoothing_level = alpha, smoothing_trend = alpha, optimized = False)
+    axes[1].plot(shampoo.index, fit.fittedvalues, color = clr, linewidth = 2,
+                 label = f'({alpha}, {alpha})')
+axes[1].legend(title = '(α, β)')
+axes[1].set_xlabel('Year')
+axes[1].set_title("B) Holt's method")
+
+plt.tight_layout()
+plt.show()
 ```
 :::
 
@@ -554,8 +618,8 @@ We now use three smoothing parameters: $\alpha$, $\beta$, and $\gamma$ ($\alpha 
 The updating equations for the level ($a_t$), local trend ($b_t$), and seasonal factor ($S_t$) are:
 $$
 \begin{split}
-a_{t} & = \alpha Y_{t} / S_{t - m} + (1 - \alpha) ( a_{t - 1} + b_{t - 1}), \\
-b_{t} & = \beta (a_{t} - a_{t - 1}) + (1 - \beta) b_{t - 1}, \\
+a_{t} & = \alpha Y_{t} / S_{t - m} + (1 - \alpha) ( a_{t - 1} + b_{t - 1}), \
+b_{t} & = \beta (a_{t} - a_{t - 1}) + (1 - \beta) b_{t - 1}, \
 S_{t} & = \gamma Y_{t} / a_{t} + (1 - \gamma) S_{t - m}.
 \end{split}
 $$
@@ -575,8 +639,8 @@ The smoothing parameters $\alpha$, $\beta$ and $\gamma$ are estimated by minimiz
 The updating equations are
 $$
 \begin{split}
-a_{t} & = \alpha (Y_{t} - S_{t - m}) + (1 - \alpha) (a_{t - 1} + b_{t - 1}), \\
-b_{t} & = \beta (a_{t} - a_{t - 1}) + (1 - \beta) b_{t - 1} \\
+a_{t} & = \alpha (Y_{t} - S_{t - m}) + (1 - \alpha) (a_{t - 1} + b_{t - 1}), \
+b_{t} & = \beta (a_{t} - a_{t - 1}) + (1 - \beta) b_{t - 1} \
 S_{t} & = \gamma (Y_{t} - a_{t}) + (1 - \gamma) S_{t - m}.
 \end{split}
 $$
@@ -597,36 +661,25 @@ Note that the seasonal variability increases with the increasing mean, hence, we
 
 ```{python}
 #| label: fig-airpassangers
-#| fig-cap: "Monthly airline passengers and a corresponding sample ACF."
+#| fig-cap: "Monthly `AirPassengers` data and a corresponding sample ACF."
 
-# Try to load R's AirPassengers via statsmodels; fallback to a synthetic seasonal series
-try:
-    from statsmodels.datasets import get_rdataset
-    ap = get_rdataset("AirPassengers", "datasets").data
-    # Convert to pandas Series with monthly index
-    # The dataset has a single column 'value' with 144 observations
-    vals = ap.iloc[:, 0].values
-    idx_ap = pd.period_range("1949-01", periods = len(vals), freq = "M").to_timestamp()
-    AirPassengers = pd.Series(vals, index = idx_ap, name = "AirPassengers")
-except Exception:
-    # Synthetic multiplicative seasonal series
-    n = 144
-    idx_ap = pd.period_range("1949-01", periods = n, freq = "M").to_timestamp()
-    t = np.arange(n)
-    seasonal = 1.0 + 0.25 * np.sin(2 * np.pi * t / 12.0)
-    trend = 100 * np.exp(0.01 * t)
-    vals = trend * seasonal * np.exp(0.05 * np.random.randn(n))
-    AirPassengers = pd.Series(vals, index = idx_ap, name = "AirPassengers")
+AirPassengers = pd.read_csv("data/AirPassengers.csv", parse_dates = ["date"],
+                            index_col = "date")["passengers"].asfreq("MS")
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
-axes[0].plot(AirPassengers.index, AirPassengers.values, color = "grey")
-axes[0].set_xlabel("Year")
-axes[0].set_ylabel("Airline passengers (thousand)")
-axes[0].set_title("A")
-plot_acf(np.log(AirPassengers).dropna(), ax = axes[1])
-axes[1].set_xlabel("Lag (months)")
-axes[1].set_title("B")
-plt.tight_layout(); plt.show()
+fig, axes = plt.subplots(1, 2, figsize = (10, 4))
+
+axes[0].plot(AirPassengers.index, AirPassengers, color = 'grey')
+axes[0].set_xlabel('Year')
+axes[0].set_ylabel('Airline passengers (thousand)')
+axes[0].set_title('A')
+
+plot_acf(AirPassengers, lags = 24, zero = False, bartlett_confint = False, ax = axes[1])
+axes[1].set_xlabel('Lag (months)')
+axes[1].set_ylabel('ACF')
+axes[1].set_title('B')
+
+plt.tight_layout()
+plt.show()
 ```
 
 Comparison of various exponential smoothing techniques for the `AirPassengers` data:
@@ -634,69 +687,52 @@ Comparison of various exponential smoothing techniques for the `AirPassengers` d
 ```{python}
 #| code-fold: false
 
-# Fit several Holt-Winters variants on log scale (common for multiplicative seasonality)
-log_ap = np.log(AirPassengers)
+models = {
+    "Exponential smoothing": ExponentialSmoothing(AirPassengers,
+                                                  initialization_method = "heuristic"),
+    "Holt's method": ExponentialSmoothing(AirPassengers, trend = "add",
+                                          initialization_method = "heuristic"),
+    "Additive Holt-Winters": ExponentialSmoothing(AirPassengers, trend = "add",
+                                                  seasonal = "add", seasonal_periods = 12,
+                                                  initialization_method = "heuristic"),
+    "Multiplicative Holt-Winters": ExponentialSmoothing(AirPassengers, trend = "add",
+                                                        seasonal = "mul", seasonal_periods = 12,
+                                                        initialization_method = "heuristic")
+}
+fits = {name: m.fit() for name, m in models.items()}
 
-# Simple exp smoothing (no trend/season)
-fit_ses = SimpleExpSmoothing(log_ap, initialization_method = "estimated").fit()
-
-# Holt (additive trend)
-fit_holt = Holt(log_ap, initialization_method = "estimated").fit()
-
-# Additive Holt-Winters (additive seasonality)
-fit_hw_add = ExponentialSmoothing(
-    log_ap,
-    trend = "add",
-    seasonal = "add",
-    seasonal_periods = 12,
-    initialization_method = "estimated",
-).fit()
-
-# Multiplicative Holt-Winters (more appropriate here)
-fit_hw_mul = ExponentialSmoothing(
-    log_ap,
-    trend = "add",
-    seasonal = "mul",
-    seasonal_periods = 12,
-    initialization_method = "estimated",
-).fit()
-
-{"SSE_ses": np.sum((log_ap - fit_ses.fittedvalues) ** 2),
- "SSE_holt": np.sum((log_ap - fit_holt.fittedvalues) ** 2),
- "SSE_hw_add": np.sum((log_ap - fit_hw_add.fittedvalues) ** 2),
- "SSE_hw_mul": np.sum((log_ap - fit_hw_mul.fittedvalues) ** 2)}
+pd.DataFrame({name: {"SSE": fit.sse,
+                     "alpha": fit.params["smoothing_level"],
+                     "beta": fit.params["smoothing_trend"],
+                     "gamma": fit.params["smoothing_seasonal"]}
+              for name, fit in fits.items()}).T.round(3)
 ```
 
-The last multiplicative model is the best one, based on the sum of squared errors (SSE) in the training set (see @fig-airpassangersHW). 
+The last multiplicative model is the best one, based on the sum of squared errors (SSE) in the training set (see @fig-airpassangershw). 
 For a more thorough comparison, consider using out-of-sample data in cross-validation.
 
 ```{python}
-#| label: fig-airpassangersHW
-#| fig-cap: "Observed, fitted, and 12-step forecasts from smoothing procedures."
+#| label: fig-airpassangershw
+#| fig-cap: "Plots of the observed, fitted, and predicted `AirPassengers` data, using various smoothing procedures."
 
-h = 12
+k = 12
 
-fc_ses = np.exp(fit_ses.forecast(h))
-fc_holt = np.exp(fit_holt.forecast(h))
-fc_hw_add = np.exp(fit_hw_add.forecast(h))
-fc_hw_mul = np.exp(fit_hw_mul.forecast(h))
+fig, axes = plt.subplots(2, 2, figsize = (10, 7), sharex = True, sharey = True)
 
-fig, axes = plt.subplots(2, 2, figsize = (12, 8))
+for ax, (name, fit), tag in zip(axes.flatten(), fits.items(), 'ABCD'):
+    fcst = fit.forecast(k)
+    ax.plot(AirPassengers.index, AirPassengers, color = 'grey')
+    ax.plot(fit.fittedvalues.index, fit.fittedvalues, color = 'C0')
+    ax.plot(fcst.index, fcst, color = 'C3', linewidth = 2)
+    ax.set_title(f'{tag}) {name}')
 
-for ax, fit, fc, title in [
-    (axes[0, 0], fit_ses, fc_ses, "Exponential smoothing"),
-    (axes[0, 1], fit_holt, fc_holt, "Holt's method"),
-    (axes[1, 0], fit_hw_add, fc_hw_add, "Additive Holt–Winters"),
-    (axes[1, 1], fit_hw_mul, fc_hw_mul, "Multiplicative Holt–Winters"),
-]:
-    ax.plot(AirPassengers.index, AirPassengers.values, color = "grey")
-    ax.plot(AirPassengers.index, np.exp(fit.fittedvalues.values), color = "tab:blue")
-    # Forecast index
-    idx_fc = pd.date_range(AirPassengers.index[-1] + pd.offsets.MonthEnd(), periods = h, freq = "M")
-    ax.plot(idx_fc, fc.values, color = "tab:orange")
-    ax.set_title(title)
+for ax in axes[1]:
+    ax.set_xlabel('Year')
+for ax in axes[:, 0]:
+    ax.set_ylabel('Airline passengers (thousand)')
 
-plt.tight_layout(); plt.show()
+plt.tight_layout()
+plt.show()
 ```
 :::
 
@@ -721,44 +757,56 @@ It is easy to make such a time series stationary by modeling and extracting the 
 ## Example: Airline passengers non-seasonal polynomial smoothing
 
 Continue using the `AirPassengers` data and fit linear and quadratic trends.
+The function `poly()` below creates orthogonal polynomials of time (centered and orthonormalized powers of $t$), so it can be used inside model formulas.
 
 ```{python}
 #| code-fold: false
 
-# Numeric time index normalized
-t = np.linspace(0, 1, AirPassengers.size)
-df_ap = pd.DataFrame({"y": AirPassengers.values, "t": t})
-df_ap["t2"] = df_ap["t"] ** 2
+def poly(x, degree):
+    """Orthogonal polynomials of x up to the given degree (without the intercept)."""
+    x = np.asarray(x, dtype = float)
+    X = np.vander(x - x.mean(), degree + 1, increasing = True)
+    Q, _ = np.linalg.qr(X)
+    return Q[:, 1:]
 
-tm1 = smf.ols("y ~ t", data = df_ap).fit()
-tm2_1 = smf.ols("y ~ t + t2", data = df_ap).fit()
-# Orthogonal polynomial via patsy "poly" is not directly in statsmodels formula;
-# we'll keep the simple quadratic model tm2_1 as the preferred one here.
-tm1.summary().tables[1]
+AP = pd.DataFrame({"passengers": AirPassengers,
+                   "month": AirPassengers.index.month})
+# Time in decimal years
+AP["t"] = AirPassengers.index.year + (AP["month"] - 1) / 12
+AP["t2"] = AP["t"]**2
+
+tm1 = smf.ols("passengers ~ t", data = AP).fit()
+tm2_1 = smf.ols("passengers ~ t + t2", data = AP).fit()
+tm2_2 = smf.ols("passengers ~ t + I(t**2)", data = AP).fit()
+tm2_3 = smf.ols("passengers ~ poly(t, 2)", data = AP).fit()
 ```
 
-After estimating the trend coefficients with OLS, visualize the results (@fig-airpassangersRegTrend).
+After estimating the trend coefficients with OLS, visualize the results (@fig-airpassangersregtrend).
 
 ```{python}
-#| label: fig-airpassangersRegTrend
-#| fig-cap: "AirPassengers with estimated parametric linear and quadratic trends."
+#| label: fig-airpassangersregtrend
+#| fig-cap: "Plots of the `AirPassengers` data with estimated parametric linear and quadratic trends."
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
-axes[0].plot(AirPassengers.index, AirPassengers.values, color = "grey")
-axes[0].plot(AirPassengers.index, tm1.fittedvalues, color = "tab:blue", linewidth = 1.5)
-axes[0].set_title("Linear trend")
+fig, axes = plt.subplots(1, 2, figsize = (10, 4), sharey = True)
 
-axes[1].plot(AirPassengers.index, AirPassengers.values, color = "grey")
-axes[1].plot(AirPassengers.index, tm2_1.fittedvalues, color = "tab:blue", linewidth = 1.5)
-axes[1].set_title("Quadratic trend")
-plt.tight_layout(); plt.show()
+for ax, model, title in zip(axes, [tm1, tm2_3], ['A) Linear trend', 'B) Quadratic trend']):
+    ax.plot(AirPassengers.index, AirPassengers, color = 'grey')
+    ax.plot(AirPassengers.index, model.fittedvalues, color = 'C0', linewidth = 2)
+    ax.set_xlabel('Year')
+    ax.set_title(title)
+axes[0].set_ylabel('Airline passengers (thousand)')
+
+plt.tight_layout()
+plt.show()
 ```
 :::
 
 ::: {.callout-note}
-The models that include quadratic terms can be parameterized either by adding a pre-computed $t^2$ or by applying the transformation inside a formula; these are equivalent.
-However, polynomial terms like $t$ and $t^2$ are often strongly correlated, which can harm estimation and interpretability.
-Using orthogonal polynomials (i.e., working with centered/normalized polynomial bases) is generally preferred to reduce multicollinearity.
+The models `tm2_1` and `tm2_2` are equivalent.
+Model `tm2_1` uses a pre-calculated quadratic transformation, while model `tm2_2` applies the transformation on the fly within the formula, using the `I()` syntax (without the `I()` wrapper, the output of `tm2_2` would be the same as of `tm1`, not `tm2_1`). 
+However, both models `tm2_1` and `tm2_2` can easily violate the assumption of independence of predictors in linear regression, especially when values of the time index $t$ are large. 
+It applies to our example because the sequence $t$ of decimal years goes from `{python} f"{AP['t'].min():.0f}"` to `{python} f"{AP['t'].max():.3f}"`, and $\widehat{\mathrm{cor}}(t, t^2) =$ `{python} f"{AP['t'].corr(AP['t2']):.6f}"`. 
+Therefore, model `tm2_3` is preferred, because it is evaluated on orthogonal polynomials (centering and normalization are applied to $t$ and $t^2$).
 :::
 
 
@@ -771,8 +819,8 @@ For each $k = 1, \dots, m$, we define the indicator
 $$
 X_{k,t} = \left\{
 \begin{array}{cl}
-1, & \mbox{if} ~ t ~ \text{corresponds to season} ~ k, \\
-0, & \mbox{if} ~ t ~ \text{does not correspond to season} ~ k. \\
+1, & \mbox{if} ~ t ~ \text{corresponds to season} ~ k, \
+0, & \mbox{if} ~ t ~ \text{does not correspond to season} ~ k. \
 \end{array}
 \right.
 $$
@@ -784,7 +832,7 @@ It does not matter which season is dropped although sometimes there are choices 
 Thus the general form of a seasonal model looks like
 $$
 \begin{split}
-f (Y_{t}) &= M_{t} + \beta_{2} X_{2,t} + \beta_{3} X_{3,t} + \dots + \beta_{m} X_{m,t} + \epsilon_{t} \\
+f (Y_{t}) &= M_{t} + \beta_{2} X_{2,t} + \beta_{3} X_{3,t} + \dots + \beta_{m} X_{m,t} + \epsilon_{t} \
 &= M_{t} + \sum_{i=2}^{m}\beta_{i} X_{i,t} + \epsilon_{t},
 \end{split}
 $$
@@ -803,49 +851,56 @@ $$
 \ln(Y_{t}) = \alpha_0 + \alpha_1 t + \alpha_2 t^2 + \sum_{i=2}^{12}\beta_{i} X_{i,t} + \epsilon_{t},
 $$
 where $X_{i,t}$ are the dummy variables for the months. 
-(Here the first month has been dropped from the model, the same as in R the first factor level is dropped.)
+(Here the first month has been dropped from the model, the same as the first category is dropped by default in statsmodels formulas.)
 
 If we were doing the regression analysis by hand, we would create a design matrix with its few top rows looking like this:
 
-```{r}
+```{python}
 #| echo: false
 
-months <- as.vector(cycle(AirPassengers))
-tmp <- sapply(2:12, function(x) as.numeric(months == x))
-colnames(tmp) <- paste0("X", 2:12)
-tmp <- cbind(t, t2, tmp)
-head(tmp, 13)
+dummies = pd.get_dummies(AP["month"], prefix = "X", prefix_sep = "",
+                         drop_first = True, dtype = int)
+pd.concat([AP[["t", "t2"]], dummies], axis = 1).reset_index(drop = True).head(13)
 ```
 
 ::: {.callout-note}
 The way the months are represented above as separate columns of 0s and 1s is called *one-hot encoding* in the field of machine learning.
 :::
 
-In R, it is enough to have *one* variable representing the seasons. 
-This categorical variable should be saved as a `factor`. 
-Then we apply the OLS method to find the model coefficients (see results in @fig-airpassangersRegTrendSeas):
+In statsmodels formulas, it is enough to have *one* variable representing the seasons. 
+This variable should be treated as categorical, using the `C()` syntax. 
+Then we apply the OLS method to find the model coefficients (see results in @fig-airpassangersregtrendseas):
 
 ```{python}
 #| code-fold: false
 
-df_ap = df_ap.copy()
-df_ap["logy"] = np.log(AirPassengers.values)
-df_ap["Month"] = [d.month for d in AirPassengers.index]
-m = smf.ols("logy ~ t + t2 + C(Month)", data = df_ap).fit()
-m.summary().tables[1]
+m = smf.ols("np.log(passengers) ~ poly(t, 2) + C(month)", data = AP).fit()
+print(m.summary())
 ```
 
 ```{python}
-#| label: fig-airpassangersRegTrendSeas
-#| fig-cap: "Log-scale OLS with quadratic trend and monthly dummies; plot on original scale and ACF of residuals."
+#| label: fig-airpassangersregtrendseas
+#| fig-cap: "The `AirPassengers` data, with estimated parametric quadratic trend and seasonality (modeled using *dummy variables*), and ACF of the residuals. Since the model was fitted on the log scale, the trend-cycle estimates need to be exponentiated to match the original scale of the data."
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
-axes[0].plot(AirPassengers.index, AirPassengers.values, color = "grey")
-axes[0].plot(AirPassengers.index, np.exp(m.fittedvalues), color = "tab:blue", linewidth = 1.5)
-axes[0].set_title("Trend+Seasonality (exp of fitted)")
-plot_acf(m.resid, ax = axes[1])
-axes[1].set_title("ACF of residuals")
-plt.tight_layout(); plt.show()
+def plot_fit_acf(model):
+    """Plot the data with the back-transformed fit and the ACF of residuals."""
+    fig, axes = plt.subplots(1, 2, figsize = (10, 4))
+
+    axes[0].plot(AirPassengers.index, AirPassengers, color = 'grey')
+    axes[0].plot(AirPassengers.index, np.exp(model.fittedvalues), color = 'C0', linewidth = 2)
+    axes[0].set_xlabel('Year')
+    axes[0].set_ylabel('Airline passengers (thousand)')
+    axes[0].set_title('A')
+
+    plot_acf(model.resid, lags = 24, zero = False, bartlett_confint = False, ax = axes[1])
+    axes[1].set_xlabel('Lag (months)')
+    axes[1].set_ylabel('ACF')
+    axes[1].set_title('B) ACF of residuals')
+
+    plt.tight_layout()
+    plt.show()
+
+plot_fit_acf(m)
 ```
 :::
 
@@ -858,7 +913,7 @@ We can fit a linear regression model using several pairs of trigonometric functi
 For example, for monthly observations
 $$
 \begin{split}
-cos_{k} (i) &= \cos (2 \pi ki / 12), \\
+cos_{k} (i) &= \cos (2 \pi ki / 12), \
 sin_{k} (i) &= \sin (2 \pi ki / 12),
 \end{split}
 $$
@@ -875,9 +930,9 @@ Hence, we can test the model with $k = 1$ and $k = 2$.
 We will construct the following trigonometric predictors:
 $$
 \begin{split}
-cos_{1,t} &= \cos(2 \pi \text{month}_t/12),\\
-sin_{1,t} &= \sin(2 \pi \text{month}_t/12),\\
-cos_{2,t} &= \cos(4 \pi \text{month}_t/12),\\
+cos_{1,t} &= \cos(2 \pi \text{month}_t/12),\
+sin_{1,t} &= \sin(2 \pi \text{month}_t/12),\
+cos_{2,t} &= \cos(4 \pi \text{month}_t/12),\
 sin_{2,t} &= \sin(4 \pi \text{month}_t/12)
 \end{split}
 $$
@@ -886,30 +941,24 @@ $$
 \ln(Y_{t}) = \alpha_0 + \alpha_1 t + \alpha_2 t^2 + \beta_{1}cos_{1,t} + \beta_{2}sin_{1,t} + \beta_{3}cos_{2,t} + \beta_{4}sin_{2,t} + \epsilon_{t}.
 $$
 
-Calculate the predictors and estimate the model in R (see results in @fig-airpassangersRegTrendFourier):
+Calculate the predictors and estimate the model (see results in @fig-airpassangersregtrendfourier):
 
 ```{python}
 #| code-fold: false
 
-df_ap["cos1"] = np.cos(2 * np.pi * df_ap["Month"] / 12)
-df_ap["sin1"] = np.sin(2 * np.pi * df_ap["Month"] / 12)
-df_ap["cos2"] = np.cos(4 * np.pi * df_ap["Month"] / 12)
-df_ap["sin2"] = np.sin(4 * np.pi * df_ap["Month"] / 12)
-m_four = smf.ols("logy ~ t + t2 + cos1 + sin1 + cos2 + sin2", data = df_ap).fit()
-m_four.summary().tables[1]
+AP["cos1"] = np.cos(2 * np.pi * AP["month"] / 12)
+AP["sin1"] = np.sin(2 * np.pi * AP["month"] / 12)
+AP["cos2"] = np.cos(4 * np.pi * AP["month"] / 12)
+AP["sin2"] = np.sin(4 * np.pi * AP["month"] / 12)
+m = smf.ols("np.log(passengers) ~ poly(t, 2) + cos1 + sin1 + cos2 + sin2", data = AP).fit()
+print(m.summary())
 ```
 
 ```{python}
-#| label: fig-airpassangersRegTrendFourier
-#| fig-cap: "Quadratic trend + Fourier seasonality; fitted curve on original scale and ACF of residuals."
+#| label: fig-airpassangersregtrendfourier
+#| fig-cap: "The `AirPassengers` data, with estimated parametric quadratic trend and seasonality (modeled using *trigonometric functions*), and ACF of the residuals. Since the model was fitted on the log scale, the trend-cycle estimates need to be exponentiated to match the original scale of the data."
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
-axes[0].plot(AirPassengers.index, AirPassengers.values, color = "grey")
-axes[0].plot(AirPassengers.index, np.exp(m_four.fittedvalues), color = "tab:blue", linewidth = 1.5)
-axes[0].set_title("Trend + Fourier seasonality")
-plot_acf(m_four.resid, ax = axes[1])
-axes[1].set_title("ACF of residuals")
-plt.tight_layout(); plt.show()
+plot_fit_acf(m)
 ```
 :::
 
@@ -924,25 +973,58 @@ However, our interest currently is in the additive nature of these models.
 ```{python}
 #| echo: false
 
-# For GAM demos in Python we will rely on statsmodels' GLMGam with B-splines
-from statsmodels.gam.api import GLMGam, BSplines
+# Time domain
+t = np.arange(1, len(WWWusage) + 1)
 
-# Create a toy series similar to WWWusage
-n_www = 100
-t_www = np.arange(n_www)
-www = 60 + 0.4 * t_www + 3 * np.sin(2 * np.pi * t_www / 24) + np.random.normal(scale = 2.0, size = n_www)
-df_www = pd.DataFrame({"y": www, "t": t_www})
+# Manually set knots
+tau = (int(t.min()), 10, 20, 50)
 
-# Define B-spline basis on time with specified knots
-knots = np.array([0, 10, 20, 50])
-bs = BSplines(df_www[["t"]], df = [8], degree = [3])
+# Generate the B-spline basis matrices
+def bspline_basis(t, knots, degree):
+    B = dmatrix("bs(t, knots = knots, degree = degree) - 1", {"t": t},
+                return_type = "dataframe")
+    B.columns = [f"B{i}" for i in range(1, B.shape[1] + 1)]
+    B.index = WWWusage.index
+    return B
+
+S1 = bspline_basis(t, tau, 1)
+S2 = bspline_basis(t, tau, 2)
+S3 = bspline_basis(t, tau, 3)
+
+def plot_basis(S):
+    fig, axes = plt.subplots(S.shape[1], 1, figsize = (8, 1.2 * S.shape[1]),
+                             sharex = True, sharey = True)
+    for ax, col in zip(axes, S.columns):
+        ax.plot(S.index, S[col], color = 'C0')
+        for knot in tau:
+            ax.axvline(knot, linestyle = '--', color = 'grey')
+        ax.set_ylabel(col)
+    axes[-1].set_xlabel('Time')
+    plt.tight_layout()
+    plt.show()
 ```
 
 Instead of fitting a global nonlinear function like in a polynomial regression (@sec-regressionTime) or fitting simpler local polynomials directly like in lowess smoothing (@sec-lowess), we can construct a basis from basic splines (B-splines).
 B-splines are simple functions, which vanish outside the intervals defined by time points called the 'knots.'
 These splines are defined recursively, from the lowest to higher orders, starting from a simple indicator function for the intervals between the knots [see Appendix to Chapter 5 in @Hastie:etal:2009; or Chapter 4.1 in @Wood:2006book for the recursive formulas]. 
-Conceptually, B-splines form localized basis functions around knot locations that sum to a smooth curve when combined. 
-Below we fit a simple GAM using a B-spline basis on time to illustrate the idea.
+Here we show the results of the recursive computations, for times $t = 1, \dots,$ `{python} int(t.max())` and knots `{python} ", ".join(str(int(k)) for k in tau)` spaced unequally for illustration purposes (uniformly-spaced knots give us cardinal B-splines).
+@fig-bs1 shows a basis formed by B-splines of degree one, and @fig-bs2 shows splines of degree two.
+
+```{python}
+#| label: fig-bs1
+#| echo: false
+#| fig-cap: "B-splines of degree one. The vertical dashed lines denote locations of the knots."
+
+plot_basis(S1)
+```
+
+```{python}
+#| label: fig-bs2
+#| echo: false
+#| fig-cap: "B-splines of degree two. The vertical dashed lines denote locations of the knots."
+
+plot_basis(S2)
+```
 
 In the next step, the basis is used in regression, for example, to model the expected value $\mu_t$ of the `WWWusage` data introduced in @sec-lowess:
 $$
@@ -960,92 +1042,212 @@ $$
 We are not interested in the individual regression coefficients $\beta_m$ (regression parameters) we estimated, hence the function $f(t)$ is *nonparametric* even though many parameters have been estimated to obtain $f(t)$, similar to lowess smoothing.
 
 The model in @eq-GAM can handle deviations from normality and can accommodate nonlinearity and nonmonotonicity of individual relationships, however, the model does not address the potential issue of remaining dependencies in the errors [e.g., see @Kohn:etal:2000].
-We skip the topic of selecting an appropriate distribution, testing statistical significance of estimated patterns, or using the reported confidence intervals for inference until later in the course when we are familiar with various tests for autocorrelation and trends (e.g., see @sec-trendtest on trend tests and @sec-GAMLSS which demonstrates GAM using additional covariates and extending to different distributional families).
+We skip the topic of selecting an appropriate distribution, testing statistical significance of estimated patterns, or using the reported confidence intervals for inference until later in the course when we are familiar with various tests for autocorrelation and trends (e.g., see @sec-trendtest on trend tests and @sec-GAMLSS using additional covariates, specifying structure of the regression errors, and extending GAM to several parameters of an exponential distribution beyond just the mean).
 
-@fig-BSreg shows the results of fitting the model in @eq-GAM using a B-spline basis on time.
+@fig-bsreg shows the results of fitting the model in @eq-GAM to the bases shown in @fig-bs1 and @fig-bs2.
 The results are not so bad given the knots were set without considering the data.
 
 ```{python}
-#| label: fig-BSreg
+#| label: fig-bsreg
 #| echo: false
-#| fig-cap: "Results of regressing a toy series on B-splines of time."
+#| fig-cap: "Results of regressing `WWWusage` on the linear, quadratic, and cubic B-spline bases. The fit in each case is suboptimal because the knots were set arbitrarily."
 
-gam = GLMGam.from_formula("y ~ 1", data = df_www, smoother = bs)
-gam_res = gam.fit()
+fig, axes = plt.subplots(1, 3, figsize = (12, 4), sharey = True)
 
-fig, ax = plt.subplots(1, 1, figsize = (8, 4))
-ax.plot(df_www["t"], df_www["y"], color = "grey")
-ax.plot(df_www["t"], gam_res.fittedvalues, color = "tab:blue", linewidth = 1.5)
-ax.set_title("GLMGam with B-splines on time")
-plt.tight_layout(); plt.show()
+for ax, S, tag, degree in zip(axes, [S1, S2, S3], 'ABC', [1, 2, 3]):
+    # Drop the first basis function, which is collinear with the intercept
+    fit = sm.OLS(WWWusage, sm.add_constant(S.iloc[:, 1:])).fit()
+    ax.plot(WWWusage.index, WWWusage, color = 'grey')
+    ax.plot(WWWusage.index, fit.fittedvalues, color = 'C0', linewidth = 2)
+    ax.set_xlabel('Time')
+    ax.set_title(f'{tag}) Degree {degree}')
+
+plt.tight_layout()
+plt.show()
 ```
 
 The number and locations of the knots are important tuning parameters for achieving the desired smoothness.
 Fortunately, there exist cross-validation procedures and penalization techniques that allow us to set these parameters rather automatically.
 When a penalty is applied to the basis coefficients, B-splines are called P-splines.
 
-In Python, the `pygam` package provides generalized additive models with various spline types and automatic smoothness selection.
-We demonstrate `pygam` here and provide a more detailed insurance claims example in @sec-GAMLSS.
+In Python, the package `pygam` provides GAMs based on penalized B-splines (P-splines).
+In this lecture, we demonstrate the package `pygam`, and we will consider extensions of GAMs in @sec-GAMLSS.
 
 ::: {.callout-note icon=false}
 
 ## Example: GAM of WWWusage
 
 Consider fitting the GAM specified in @eq-GAM to the `WWWusage` time series.
-Here we use B-splines again (see `?mgcv::smooth.terms` and `?mgcv::b.spline` for different options), but allow the parameters to be estimated each time using cross-validation (see `?mgcv::gam` for more details).
+Here we use B-splines again, but with a penalty on the basis coefficients (P-splines), and allow the smoothing parameter to be estimated each time using generalized cross-validation (GCV) implemented in the method `gridsearch()` (see the `pygam` documentation for more details).
 
-In the code below, we estimate the model four times, with different spline orders `m[1]` (quadratic or cubic) and basis dimensions `k` (`k` controls the overall smoothness as it sets the upper limit on the degrees of freedom associated with a smooth, see `?mgcv::choose.k`).
+In the code below, we estimate the model four times, with different spline orders `spline_order` (quadratic or cubic) and basis dimensions `n_splines` (`n_splines` controls the overall smoothness as it sets the upper limit on the degrees of freedom associated with a smooth).
 The models can be compared using the Akaike information criterion (AIC).
 
 ```{python}
 #| code-fold: false
 
-# Fit a few GAMs by varying df (effective complexity)
-bs_5 = BSplines(df_www[["t"]], df = [5], degree = [3])
-bs_8 = BSplines(df_www[["t"]], df = [8], degree = [3])
-bs_15 = BSplines(df_www[["t"]], df = [15], degree = [3])
+X = np.arange(1, len(WWWusage) + 1).reshape(-1, 1)
+y = WWWusage.to_numpy()
 
-g5 = GLMGam.from_formula("y ~ 1", data = df_www, smoother = bs_5).fit()
-g8 = GLMGam.from_formula("y ~ 1", data = df_www, smoother = bs_8).fit()
-g15 = GLMGam.from_formula("y ~ 1", data = df_www, smoother = bs_15).fit()
+# Spline order and basis dimension for each model
+specs = {"mwww_q1": (2, 10),
+         "mwww_c1": (3, 10),
+         "mwww_c2": (3, 5),
+         "mwww_c3": (3, 15)}
+mwww = {name: LinearGAM(s(0, spline_order = order, n_splines = k)).gridsearch(X, y, progress = False)
+        for name, (order, k) in specs.items()}
 
-{"AIC_df5": g5.aic, "AIC_df8": g8.aic, "AIC_df15": g15.aic}
+pd.DataFrame({name: {"df": g.statistics_["edof"], "AIC": g.statistics_["AIC"]}
+              for name, g in mwww.items()}).T.round(2)
 ```
 
-From the results above and @fig-WWWusageGAM, we may conclude that when the smoothing parameters are allowed to be selected automatically, restricting the degrees of freedom leads to more dramatic changes than switching the order of splines.
+From the results above and @fig-wwwusagegam, we may conclude that when the smoothing parameters are allowed to be selected automatically, restricting the degrees of freedom leads to more dramatic changes than switching the order of splines.
 
 ```{python}
-#| label: fig-WWWusageGAM
-#| fig-cap: "GLMGam fits with different spline complexities."
+#| label: fig-wwwusagegam
+#| fig-cap: "Results of regressing `WWWusage` on time, using the smoothing splines."
 
-fig, axes = plt.subplots(2, 2, figsize = (12, 8))
+titles = ['A) Quadratic splines, n_splines = 10', 'B) Cubic splines, n_splines = 10',
+          'C) Cubic splines, n_splines = 5', 'D) Cubic splines, n_splines = 15']
 
-axes[0, 0].plot(df_www["t"], df_www["y"], color = "grey")
-axes[0, 0].plot(df_www["t"], g5.fittedvalues, color = "tab:blue")
-axes[0, 0].set_title("Cubic splines, df = 5")
+fig, axes = plt.subplots(2, 2, figsize = (10, 7), sharex = True, sharey = True)
 
-axes[0, 1].plot(df_www["t"], df_www["y"], color = "grey")
-axes[0, 1].plot(df_www["t"], g8.fittedvalues, color = "tab:blue")
-axes[0, 1].set_title("Cubic splines, df = 8")
+for ax, g, title in zip(axes.flatten(), mwww.values(), titles):
+    ax.plot(WWWusage.index, y, color = 'grey')
+    ax.plot(WWWusage.index, g.predict(X), color = 'C0', linewidth = 2)
+    ax.set_title(title)
 
-axes[1, 0].plot(df_www["t"], df_www["y"], color = "grey")
-axes[1, 0].plot(df_www["t"], g15.fittedvalues, color = "tab:blue")
-axes[1, 0].set_title("Cubic splines, df = 15")
+for ax in axes[1]:
+    ax.set_xlabel('Time')
 
-axes[1, 1].axis("off")
-plt.tight_layout(); plt.show()
+plt.tight_layout()
+plt.show()
 ```
 
-Summary of the fitted GAMs is available from the printed AIC values above; a more detailed statistical summary can be generated with statsmodels if needed.
+Summary of the last model using cubic smoothing splines (note that `pygam` warns that the p-values in this summary are likely too small, so we do not use them for inference):
+
+```{python}
+#| code-fold: false
+#| warning: false
+
+mwww["mwww_c3"].summary()
+```
 :::
 
 ::: {.callout-note icon=false}
 
-## Example: GAM of the airline passengers time series (note)
+## Example: GAM of the airline passengers time series
 
-GAMs can also be used to jointly smooth trend and seasonality, e.g., by applying a spline on numeric time and a cyclic spline on month. 
-In Python, this can be approached with packages like statsmodels (GLMGam) or pygam. 
-For brevity, we omit a full AirPassengers GAM demo here because earlier sections already illustrate seasonal modeling via dummy variables and Fourier terms; both are comparable baselines to a seasonal GAM.
+Consider fitting a GAM to the airline passengers time series. 
+Similar to our previous analyses, we need to apply logarithmic transformations to stabilize the variance and transform the multiplicative seasonality to additive, but now we have a few more options to choose from.
+We may continue assuming a lognormal distribution of the response with the identity link $g(\mathrm{E}(Y_t)) = \mathrm{E}(Y_t)$
+$$
+Y_t \sim LN(\mu_t, \sigma^2) \text{ or equivalently } \ln(Y_t) ~ N(\mu_t, \sigma^2)
+$${#eq-GAMlno}
+or use a normal distribution with the logarithmic link function $g(\mathrm{E}(Y_t)) = \ln(\mathrm{E}(Y_t))$:
+$$
+Y_t \sim N(\mu_t, \sigma^2).
+$${#eq-GAMno}
+The main difference between these options is how the errors are interpreted.
+
+For the expected values, we will use a GAM with smoothing splines applied to the numeric time and month:
+$$
+g(\mu_t) = \alpha_0 + f_1(t) + f_2(Month_t).
+$$
+This model will capture a potentially non-monotonic trend and seasonality.
+We will use cyclical splines for $f_2(\cdot)$. 
+Cyclical splines have an additional penalty to ensure a smooth transition between the last and the first month of the annual cycle (from December to January).
+
+Below we fit the model for both distribution families, lognormal with the identity link function (@eq-GAMlno) and normal with the logarithmic link (@eq-GAMno).
+The smoothing parameters are selected from a grid of candidate values `lam`:
+
+```{python}
+#| code-fold: false
+
+X = AP[["t", "month"]].to_numpy()
+y = AP["passengers"].to_numpy()
+lam = np.logspace(-3, 5, 17)
+
+m_lno = LinearGAM(s(0, n_splines = 10) + s(1, basis = "cp", n_splines = 10))
+m_lno = m_lno.gridsearch(X, np.log(y), lam = lam, progress = False)
+
+m_no = GAM(s(0, n_splines = 10) + s(1, basis = "cp", n_splines = 10),
+           distribution = "normal", link = "log")
+m_no = m_no.gridsearch(X, y, lam = lam, progress = False)
+```
+
+@fig-airpassangersgam shows the results of smoothing are quite similar. 
+In both cases, we were not able to fully remove seasonality from the data, based on the residual autocorrelation at the seasonal lag of 12 months.
+
+```{python}
+#| label: fig-airpassangersgam
+#| fig-cap: "Plots of the `AirPassengers` data smoothed with GAMs and ACFs of the residuals."
+
+fitted_lno = np.exp(m_lno.predict(X))
+fitted_no = m_no.predict(X)
+resid_lno = np.log(y) - m_lno.predict(X)
+resid_no = y - fitted_no
+
+fig, axes = plt.subplots(2, 2, figsize = (10, 7))
+
+for row, tags, fitted, resid, label in zip(axes, ['AB', 'CD'], [fitted_lno, fitted_no],
+                                           [resid_lno, resid_no],
+                                           ['using lognormal distribution',
+                                            'using normal distribution with log link']):
+    row[0].plot(AirPassengers.index, y, color = 'grey')
+    row[0].plot(AirPassengers.index, fitted, color = 'C0', linewidth = 2)
+    row[0].set_ylabel('Airline passengers (thousand)')
+    row[0].set_title(f'{tags[0]}) GAM smoothing\n{label}')
+
+    plot_acf(resid, lags = 24, zero = False, bartlett_confint = False, ax = row[1])
+    row[1].set_ylabel('ACF')
+    row[1].set_title(f'{tags[1]}) ACF of residuals\n{label}')
+
+axes[1, 0].set_xlabel('Year')
+axes[1, 1].set_xlabel('Lag (months)')
+
+plt.tight_layout()
+plt.show()
+```
+
+```{python}
+#| echo: false
+
+def term_edf(g, i):
+    """Effective degrees of freedom of the i-th smooth term."""
+    return g.statistics_["edof_per_coef"][g.terms.get_coef_indices(i)].sum()
+
+edf_t = term_edf(m_no, 0)
+edf_month = term_edf(m_no, 1)
+```
+
+We might prefer using the formulation in @eq-GAMno since it captures the most recent peaks better (@fig-airpassangersgam C) than the alternative (@fig-airpassangersgam A), however, more rigorous numeric comparisons can be performed.
+
+The fitted smooth functions can be visualized using the method `partial_dependence()` as in @fig-airpassangersgamterms.
+Note that we centered the smooths at 0 for the identifiability.
+This model used approximately `{python} f"{edf_t:.2f}"` degrees of freedom to fit the trend, which is much more than the polynomial regression used.
+To fit the seasonality, the GAM used approximately `{python} f"{edf_month:.2f}"` degrees of freedom, which is between the numbers for the regressions with Fourier series (4) and categorical months (11).
+Note that the quality of removing seasonality by GAM in this case is also between the regressions with Fourier series (strong autocorrelation at the seasonal lag remains, @fig-airpassangersregtrendfourier) and categorical months (no significant autocorrelation at the seasonal lag, @fig-airpassangersregtrendseas).
+
+```{python}
+#| label: fig-airpassangersgamterms
+#| fig-cap: "GAM smoothers. Solid curves are the function estimates, dashed curves are the approximate 95% confidence intervals. The y-labels show the variable to which the smoothing splines were applied and the approximate degrees of freedom used for the smooth."
+
+fig, axes = plt.subplots(1, 2, figsize = (10, 4))
+
+for i, (ax, name) in enumerate(zip(axes, ['t', 'month'])):
+    XX = m_no.generate_X_grid(term = i)
+    pdep, ci = m_no.partial_dependence(term = i, X = XX, width = 0.95)
+    # Center the smooth at 0
+    center = m_no.partial_dependence(term = i, X = X).mean()
+    ax.plot(XX[:, i], pdep - center, color = 'C0')
+    ax.plot(XX[:, i], ci - center, color = 'C0', linestyle = '--')
+    ax.set_xlabel(name)
+    ax.set_ylabel(f's({name}, {term_edf(m_no, i):.2f})')
+
+plt.tight_layout()
+plt.show()
+```
 :::
 
 
@@ -1056,7 +1258,7 @@ A big subset of time series models (particularly, models dealing with random wal
 Let $\Delta$ be the difference operator ($\nabla$ notation is also used sometimes), then the simple first-order differences are:
 $$
 \begin{split}
-\Delta Y_t &= Y_t - Y_{t-1} \\
+\Delta Y_t &= Y_t - Y_{t-1} \
 &=(1-B)Y_t,
 \end{split}
 $$
@@ -1066,10 +1268,10 @@ The **backshift operator** and difference operator are useful for a convenient r
 We will often use backshift operators in future lectures:
 $$
 \begin{split}
-B^0Y_{t} &= Y_{t} \\
-BY_{t} &= Y_{t-1} \\
-B^{2}Y_{t} &= Y_{t-2} \\
-& \vdots \\
+B^0Y_{t} &= Y_{t} \
+BY_{t} &= Y_{t-1} \
+B^{2}Y_{t} &= Y_{t-2} \
+& \vdots \
 B^{k}Y_{t} &= Y_{t-k}.
 \end{split}
 $$
@@ -1079,9 +1281,9 @@ For example, if we took second-order differences, $\Delta^2Y_t = (1-B)^2Y_t$, to
 The transformed series, $Y^*_t$, will be:
 $$
 \begin{split}
-Y^*_t & = (1-B)^2 (1 - B^{12})Y_t \\
-& = (1 - 2B + B^2) (1 - B^{12})Y_t \\
-& = (1 - 2B + B^2 - B^{12} + 2B^{13} - B^{14})Y_t \\
+Y^*_t & = (1-B)^2 (1 - B^{12})Y_t \
+& = (1 - 2B + B^2) (1 - B^{12})Y_t \
+& = (1 - 2B + B^2 - B^{12} + 2B^{13} - B^{14})Y_t \
 & = Y_t - 2Y_{t-1} + Y_{t-2} - Y_{t-12} + 2Y_{t-13}-Y_{t-14},
 \end{split}
 $$
@@ -1102,37 +1304,41 @@ Very rarely, a time series may contain both deterministic and stochastic trends 
 
 Remove the trend from the shampoo series by applying the differences.
 
-Based on @fig-shampooDiff, differencing once is enough to remove the trend. 
+Based on @fig-shampoodiff, differencing once is enough to remove the trend. 
 The resulting detrended series is
 $$
 Y^*_t = \Delta Y_t = (1 - B)Y_t = Y_t - Y_{t-1}.
 $$
 
 ```{python}
-#| label: fig-shampooDiff
-#| fig-cap: "Original, differenced series and their ACFs for the shampoo-like data."
+#| label: fig-shampoodiff
+#| fig-cap: "Time series plot of shampoo sales with an estimated ACF and the differenced series with their ACFs."
 
-diff1 = shampoo.diff()
-diff2 = shampoo.diff().diff()
+def plot_diffs(series, titles, ylabel):
+    """Plot each series (rows) with its ACF."""
+    fig, axes = plt.subplots(len(series), 2, figsize = (10, 9))
+    tags = iter('ABCDEF')
+    for row, x, title in zip(axes, series, titles):
+        x = x.dropna()
+        row[0].plot(x.index, x)
+        row[0].set_xlabel('Year')
+        row[0].set_ylabel(ylabel)
+        row[0].set_title(f'{next(tags)}) {title}')
 
-fig, axes = plt.subplots(3, 2, figsize = (12, 12))
-axes[0, 0].plot(shampoo.index, shampoo.values)
-axes[0, 0].set_title("Yt")
-plot_acf(shampoo.dropna(), ax = axes[0, 1])
+        plot_acf(x, lags = 24, zero = False, bartlett_confint = False, ax = row[1])
+        row[1].set_xlabel('Lag (months)')
+        row[1].set_ylabel('ACF')
+        row[1].set_title(f'{next(tags)}) {title}')
+    plt.tight_layout()
+    plt.show()
 
-axes[1, 0].plot(diff1.index, diff1.values)
-axes[1, 0].set_title("D1")
-plot_acf(diff1.dropna(), ax = axes[1, 1])
-
-axes[2, 0].plot(diff2.index, diff2.values)
-axes[2, 0].set_title("D2")
-plot_acf(diff2.dropna(), ax = axes[2, 1])
-plt.tight_layout(); plt.show()
+plot_diffs([shampoo, shampoo.diff(), shampoo.diff().diff()],
+           ['Yt', 'D1', 'D2'], 'Sales')
 ```
 :::
 
 A deterministic linear trend can be also eliminated by differencing. 
-For example, consider a time series $X-t$ with a deterministic linear trend:
+For example, consider a time series $X_t$ with a deterministic linear trend:
 $$
 X_t = a + b t + Z_t,
 $$
@@ -1140,10 +1346,10 @@ where $Z_t \sim \mathrm{WN}(0,\sigma^2)$.
 The first-order differences of $X_t$ remove the linear trend:
 $$
 \begin{align}
-(1 - B)X_t &= X_t - X_{t-1} \\
-&= a + b t + Z_t - (a + b (t - 1) + Z_{t-1}) \\
-&= a + b t + Z_t - a - b t + b - Z_{t-1} \\
-&= b + Z_t + Z_{t-1}.
+(1 - B)X_t &= X_t - X_{t-1} \
+&= a + b t + Z_t - (a + b (t - 1) + Z_{t-1}) \
+&= a + b t + Z_t - a - b t + b - Z_{t-1} \
+&= b + Z_t - Z_{t-1}.
 \end{align}
 $$
 
@@ -1153,36 +1359,29 @@ $$
 
 Remove trend and seasonality from the log-transformed `AirPassengers` series by applying the differences.
 
-Based on @fig-AirPassengersDiff, differencing once with the non-seasonal and the seasonal lags is enough to remove the trend and strong seasonality. 
+Based on @fig-airpassengersdiff, differencing once with the non-seasonal and the seasonal lags is enough to remove the trend and strong seasonality. 
 The final series (denoted as `D1D12`) is
 $$
 \begin{split}
-D1D12_t & = (1 - B)(1 - B^{12})\lg Y_t = (1 - B - B^{12} + B^{13})\lg Y_t\\
+D1D12_t & = (1 - B)(1 - B^{12})\lg Y_t = (1 - B - B^{12} + B^{13})\lg Y_t\
 & = \lg Y_t - \lg Y_{t-1} - \lg Y_{t-12} + \lg Y_{t-13}.
 \end{split}
 $$
 
 ```{python}
-#| label: fig-AirPassengersDiff
-#| fig-cap: "AirPassengers: original (log), seasonal/non-seasonal differences and ACFs."
+#| label: fig-airpassengersdiff
+#| fig-cap: "Time series plot of the airline passenger series with an estimated ACF and the detrended (differenced) series with their ACFs."
 
 Yt = np.log10(AirPassengers)
+
+# Apply first-order (non-seasonal) differences
 D1 = Yt.diff()
+
+# Additionally, apply first-order seasonal differences
 D1D12 = D1.diff(12)
 
-fig, axes = plt.subplots(3, 2, figsize = (12, 12))
-axes[0, 0].plot(Yt.index, Yt.values)
-axes[0, 0].set_title("Yt (log10)")
-plot_acf(Yt.dropna(), ax = axes[0, 1])
-
-axes[1, 0].plot(D1.index, D1.values)
-axes[1, 0].set_title("(1-B)Yt")
-plot_acf(D1.dropna(), ax = axes[1, 1])
-
-axes[2, 0].plot(D1D12.index, D1D12.values)
-axes[2, 0].set_title("(1-B)(1-B12)Yt")
-plot_acf(D1D12.dropna(), ax = axes[2, 1])
-plt.tight_layout(); plt.show()
+plot_diffs([Yt, D1, D1D12], ['Yt', '(1-B)Yt', '(1-B)(1-B12)Yt'],
+           'log10(Air passengers)')
 ```
 :::
 
@@ -1217,15 +1416,14 @@ A student was concerned about applying smoothing to data with a block-like struc
 Without a real dataset on hand, below we simulate a series $X_t$ with the mentioned structure.
 
 ```{python}
-import numpy as np
-import matplotlib.pyplot as plt
-from statsmodels.nonparametric.smoothers_lowess import lowess
+np.random.seed(123)
 
-rng = np.random.default_rng(123)
-n_blocks = 10
-block_values = rng.normal(size=n_blocks)
-block_lengths = rng.poisson(lam=5, size=n_blocks)
-Xt = np.repeat(block_values, block_lengths)
+# Set number of blocks
+n = 10
+
+# Let the values of blocks come from standard normal distribution,
+# and length of block be a random variable generated from Poisson distribution:
+Xt = np.repeat(np.random.normal(size = n), np.random.poisson(5, size = n))
 ```
 
 @fig-blocks shows an example of lowess applied to $X_t$ to get a smoothed series $M_t$.
@@ -1237,13 +1435,15 @@ If we assume that trends are not smooth, then some other techniques (e.g., piece
 #| label: fig-blocks
 #| fig-cap: "Smoothing of the block-like data $X_t$."
 
-t = np.arange(1, Xt.size + 1)
-sm = lowess(Xt, t, frac=0.25, return_sorted=False)
-plt.plot(t, Xt, color='grey')
-plt.plot(t, sm, color='tab:blue')
-plt.xlabel('t')
-plt.ylabel('Xt')
-plt.title('Lowess smoothing of block-like data')
-plt.tight_layout(); plt.show()
+t = np.arange(1, len(Xt) + 1)
+Mt = lowess(Xt, t, frac = 0.25, it = 0, return_sorted = False)
+
+fig, ax = plt.subplots(figsize = (8, 5))
+ax.plot(t, Xt, color = 'black')
+ax.plot(t, Mt, color = 'C0', linewidth = 2)
+ax.set_xlabel('t')
+ax.set_ylabel('Xt')
+plt.tight_layout()
+plt.show()
 ```
 :::

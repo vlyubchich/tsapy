@@ -14,7 +14,7 @@ pip install -r requirements.txt
 
 Core packages:
 - Data & math: numpy, pandas, scipy
-- Modeling: statsmodels (OLS, time series, diagnostics), pmdarima (auto-ARIMA), arch (GARCH), linearmodels (panel), pingouin (Q–Q plots with confidence bands)
+- Modeling: statsmodels (OLS, time series, diagnostics), pmdarima (auto-ARIMA), pygam (GAMs), arch (GARCH), linearmodels (panel), pingouin (Q–Q plots with confidence bands)
 - I/O: pyreadr (load .RData if needed), yfinance (download financial data)
 - Viz: matplotlib, seaborn
 
@@ -53,6 +53,8 @@ The site is then available at `https://vlyubchich.github.io/tsapy/`.
   - Durbin–Watson: `statsmodels.stats.stattools.durbin_watson(resid)`
   - Runs test: `statsmodels.sandbox.stats.runs.runstest_1samp(resid, cutoff="median", correction=False)` (median cutoff matches R's `lawstat`/`randtests`)
   - ARIMA/SARIMAX: `statsmodels.tsa.statespace.SARIMAX` or `pmdarima.auto_arima`
+  - Smoothing: `rolling(window, center=True).mean()` (moving average), `statsmodels.nonparametric.smoothers_lowess.lowess`, `statsmodels.tsa.seasonal.seasonal_decompose`/`STL`, `statsmodels.tsa.holtwinters.ExponentialSmoothing`
+  - GAMs: `pygam.LinearGAM`/`pygam.GAM` with `gridsearch()` for smoothing parameter selection (in place of `mgcv::gam`)
   - GARCH: `arch.arch_model`
   - ACF/PACF: `plot_acf(x, zero=False, bartlett_confint=False)` (constant ±1.96/√n bounds like `forecast::ggAcf()`) and `plot_pacf(x, zero=False)`
   - Ljung–Box: `statsmodels.stats.diagnostic.acorr_ljungbox`
@@ -70,8 +72,8 @@ The site is then available at `https://vlyubchich.github.io/tsapy/`.
 ## Current status
 
 - The project is configured to run with the Jupyter engine (`_quarto.yml`).
-- Reviewed and published (listed in `_quarto.yml`): `l01_regression.qmd`, `l02_tsintro.qmd`, appendices `s1_wls.qmd` and `s2_gls.qmd`.
-- Drafted in Python, pending review (commented out in `_quarto.yml`): `l03`–`l09`, `l12`, `l13`.
-  `l03_smoothing.qmd` and `l04_arma.qmd` each still contain one R chunk.
+- Reviewed and published (listed in `_quarto.yml`): `l01_regression.qmd`, `l02_tsintro.qmd`, `l03_smoothing.qmd`, appendices `s1_wls.qmd` and `s2_gls.qmd`.
+- Drafted in Python, pending review (commented out in `_quarto.yml`): `l04`–`l09`, `l12`, `l13`.
+  `l04_arma.qmd` still contains one R chunk.
 - Not started (R placeholders only): `l10_causality.qmd`, `l11_panel.qmd`.
 - Chapters are translated in-place (keeping filenames) and uncommented in `_quarto.yml` once reviewed.
