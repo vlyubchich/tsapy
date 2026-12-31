@@ -86,6 +86,7 @@ The site is then available at `https://vlyubchich.github.io/tsapy/`.
 
 - The project is configured to run with the Jupyter engine (`_quarto.yml`).
 - Reviewed and published (listed in `_quarto.yml`): `l01_regression.qmd`, `l02_tsintro.qmd`, `l03_smoothing.qmd`, `l04_arma.qmd`, `l05_arima.qmd`, `l06_garch.qmd`, `l07_trendtest.qmd`, `l08_tsreg1.qmd`, `l09_tsreg2.qmd`, appendices `s1_wls.qmd` and `s2_gls.qmd`.
-- Drafted in Python, pending review (commented out in `_quarto.yml`): `l12`, `l13`.
+- Translated, pending review (commented out in `_quarto.yml`): `l12_forecast.qmd` (the slow insurance cross-validation loop is shown with `eval: false`; its results are precomputed in `data/insurance_forecast_cv.npz`).
+- Drafted in Python, pending review (commented out in `_quarto.yml`): `l13`.
 - Not started (R placeholders only): `l10_causality.qmd`, `l11_panel.qmd`.
 - Chapters are translated in-place (keeping filenames) and uncommented in `_quarto.yml` once reviewed.

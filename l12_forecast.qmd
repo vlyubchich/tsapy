@@ -1,31 +1,3 @@
----
-title: "Forecasting and Model Evaluation"
-format: html
-jupyter: python3
----
-
-```{python}
-#| echo: false
-import numpy as np
-import pandas as pd
-import matplotlib.pyplot as plt
-import seaborn as sns
-from statsmodels.tsa.statespace.sarimax import SARIMAX
-from statsmodels.tsa.holtwinters import ExponentialSmoothing
-from statsmodels.graphics.tsaplots import plot_acf, plot_pacf
-from scipy import stats
-import warnings
-warnings.filterwarnings('ignore')
-
-# Set display options
-np.set_printoptions(precision = 3, suppress = True)
-pd.set_option('display.precision', 3)
-
-# Set plotting style
-sns.set_style("whitegrid")
-plt.rcParams['figure.figsize'] = (10, 6)
-```
-
 # Forecasting and Model Evaluation {#sec-evalforecast}
 
 This lecture covers evaluation of time series forecasting models, including both point and interval forecasts. 
@@ -45,6 +17,22 @@ We discuss cross-validation schemes tailored to time series and strategies to av
 * Chapter 7 in @Hastie:etal:2009
 
 [**Audio overview**](https://youtu.be/ILM2kSnGqwA)
+
+```{python}
+#| echo: true
+
+import itertools
+import warnings
+import numpy as np
+import pandas as pd
+import pmdarima as pm
+import scipy.stats as stats
+from patsy import build_design_matrices, dmatrices, dmatrix
+from statsmodels.base.model import GenericLikelihoodModel
+from statsmodels.tsa.exponential_smoothing.ets import ETSModel
+
+np.set_printoptions(precision = 3)
+```
 
 
 ## Time series forecasts
@@ -69,8 +57,9 @@ Different model classes require different forecasting approaches.
 For models with deterministic trends and white noise errors (e.g., linear regression), forecasts are simply the fitted values at future time points. 
 Prediction intervals assume constant variance or use residual resampling (bootstrap).
 
-For trends fitted via `lm()`, `mgcv::gam()`, or a similar function, use `predict(model, newdata = future_df)` to obtain point forecasts, where `future_df` should include new values of the time indices used to model the trends.
-Check for other arguments in the `predict()` method for the given object class (e.g., `?predict.lm` or `?mgcv::predict.gam`) to specify prediction intervals (e.g., `interval = "prediction", level = 0.95`) or extract standard errors (e.g., `se.fit = TRUE`) to compute custom prediction intervals.
+For trends fitted via `smf.ols()`, `pygam.LinearGAM()`, or a similar function, use the method `predict(future_df)` of the fitted model to obtain point forecasts, where `future_df` should include new values of the time indices used to model the trends.
+Check other methods of the given object class to obtain prediction intervals or standard errors to compute custom prediction intervals.
+For example, use `get_prediction(future_df).summary_frame(alpha = 0.05)` for the `statsmodels` regression results (the columns `obs_ci_lower` and `obs_ci_upper` give the prediction intervals), and `prediction_intervals(X, width = 0.95)` for the `pygam` models.
 
 **Recursive models**
 
@@ -78,13 +67,13 @@ ARIMA, SARIMA models and exponential smoothing methods (simple, Holt, Holt--Wint
 Multi-step forecasts from these models rely on their past forecasts, so forecast uncertainty grows with the forecast horizon. 
 
 Recursive forecasts typically require just the number of steps ahead, `h`, to forecast.
-E.g., use `predict(ARIMAmodel, n.ahead = h)` for ARIMA models fitted in base R (see `?predict.Arima` or `?predict.ar`).
-The R package `forecast` provides a unified interface: its `forecast(model, h = h)` works for objects from `ets()`, `auto.arima()`, `Arima()`, `HoltWinters()`, and many others, returning point forecasts and prediction intervals.
+E.g., use `forecast(steps = h)` for point forecasts from the models fitted with `statsmodels` (`ARIMA`, `SARIMAX`, `ExponentialSmoothing`, `ETSModel`, etc.) or `get_forecast(steps = h)` to also obtain the prediction intervals with its method `conf_int(alpha = 0.05)`.
+The models fitted with `pmdarima.auto_arima()` return the point forecasts and prediction intervals with `predict(n_periods = h, return_conf_int = True, alpha = 0.05)`.
 
 **Regression models**
 
-When a regression includes explanatory variables, forecasting requires values of future predictors (see discussion of ex-ante vs ex-post forecasts below), which are passed to the function using the arguments `newdata`, `newxreg`, or `xreg`.
-If the regression includes an ARMA component for its errors, it is predicted recursively (see the relevant help files for details, such as `?predict.Arima` and `?forecast::forecast.Arima`).
+When a regression includes explanatory variables, forecasting requires values of future predictors (see discussion of ex-ante vs ex-post forecasts below), which are passed to the forecasting method using the arguments such as `exog` (`statsmodels`) or `X` (`pmdarima`).
+If the regression includes an ARMA component for its errors, it is predicted recursively.
 
 
 ### Types of forecasts: ex-post vs. ex-ante
@@ -186,74 +175,94 @@ Errors of the selected model on this *validation set* will be closer to the true
 
 ### Python implementations
 
-For running cross-validation loops in Python, you can use:
+You may find useful the following Python constructs for running CV: `for` and `while` loops, list or dictionary comprehensions, and the function `map()`. 
+Also, consider if you should run heavy computations in parallel, with tools like `joblib.Parallel` or `concurrent.futures.ProcessPoolExecutor`.
+Several Python packages provide built-in functions for time-series CV:
 
-- Standard loops: `for` loops with `range()` 
-- List comprehensions for compact code
-- `numpy` and `pandas` for vectorized operations
-- Parallel processing: `joblib.Parallel`, `multiprocessing.Pool`, or `concurrent.futures`
-
-For time series-specific CV, consider:
-
-- `sklearn.model_selection.TimeSeriesSplit`: Creates train/test splits respecting temporal order
-- Custom loops as shown in the examples above for more control over refitting frequency and forecast horizons
+- `pmdarima.model_selection.RollingForecastCV` (expanding window) and `SlidingWindowForecastCV` (fixed window), used with `pmdarima.model_selection.cross_validate()` or `cross_val_score()`, automate rolling-origin errors for the `pmdarima` models.
+- `sklearn.model_selection.TimeSeriesSplit` creates indices for expanding-window (or, with the argument `max_train_size`, fixed-window) splits that you can loop over with your own modeling function.
 
 ::: {.callout-note icon=false}
 
 ## Example: Cross-validation schemes in Python
 
-Examples below use the `AirPassengers` dataset (monthly international airline passenger numbers, 1949–1960) available in statsmodels.
+Examples below use the `AirPassengers` dataset (monthly international airline passenger numbers, 1949–1960).
+We compare two automatically selected models: an exponential smoothing state-space model (ETS) and a seasonal ARIMA model.
+
+The class `ETSModel` from `statsmodels` fits a specified ETS model, so we write a small function that fits all the combinations of additive or multiplicative errors, no trend, additive, or damped additive trend, and no, additive, or multiplicative seasonality, and selects the model with the lowest AICc.
+Following @Hyndman:Khandakar:2008, we skip the numerically unstable combinations of additive errors with multiplicative seasonality.
+The seasonal ARIMA model is selected with the function `auto_arima()` from the package `pmdarima`.
+
+```{python}
+#| code-fold: false
+
+def auto_ets(y, m = 12):
+    """Fit ETS models with different error, trend, and seasonal components 
+    and return the model with the lowest AICc."""
+    best = None
+    for error, trend, damped, seasonal in itertools.product(["add", "mul"], [None, "add"], 
+                                                            [False, True], [None, "add", "mul"]):
+        if (trend is None and damped) or (error == "add" and seasonal == "mul"):
+            continue
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            fit = ETSModel(y, error = error, trend = trend, damped_trend = damped,
+                           seasonal = seasonal, seasonal_periods = m).fit(disp = False)
+        if best is None or fit.aicc < best.aicc:
+            best = fit
+    return best
+```
 
 1) Single holdout (train/test split). Use 70% of data for training, last 30% of data for testing.
 
 ```{python}
 #| code-fold: false
-from statsmodels.datasets import get_rdataset
 
-# Load AirPassengers data
-air = get_rdataset('AirPassengers').data
-air['time'] = pd.date_range(start = '1949-01-01', periods = len(air), freq = 'MS')
-air = air.set_index('time')
-y = air['value'].values
+AirPassengers = pd.read_csv("data/AirPassengers.csv", parse_dates = ["date"],
+                            index_col = "date")["passengers"].asfreq("MS")
 
 # Sample size
-n = len(y)
+n = len(AirPassengers)
 
 # Training and testing set sizes
 n_train = int(np.floor(0.7 * n))
 h = n - n_train
 
 # Training and testing sets
-y_train = y[:n_train]
-y_test = y[n_train:]
+y_train = AirPassengers.iloc[:n_train]
+y_test = AirPassengers.iloc[n_train:]
 
 # Fit models on training data
-# Exponential Smoothing (similar to ETS)
-m_ets = ExponentialSmoothing(y_train, seasonal_periods = 12, 
-                              trend = 'add', seasonal = 'add').fit()
-
-# Auto ARIMA
-from pmdarima import auto_arima
-m_arima = auto_arima(y_train, seasonal = True, m = 12, 
-                      trace = False, error_action = 'ignore', 
-                      suppress_warnings = True)
+m_ets = auto_ets(y_train)
+m_arima = pm.auto_arima(y_train, seasonal = True, m = 12)
 
 # Forecasts
 fc_ets = m_ets.forecast(steps = h)
 fc_arima = m_arima.predict(n_periods = h)
 
 # RMSE calculation
-rmse_ets = np.sqrt(np.mean((y_test - fc_ets) ** 2))
-rmse_arima = np.sqrt(np.mean((y_test - fc_arima) ** 2))
-
-print(f"RMSE_ETS:   {rmse_ets:.3f}")
-print(f"RMSE_ARIMA: {rmse_arima:.3f}")
+pd.Series({"RMSE_ETS": np.sqrt(np.mean((y_test - fc_ets) ** 2)),
+           "RMSE_ARIMA": np.sqrt(np.mean((y_test - fc_arima) ** 2))})
 ```
 
-2) Expanding window, $h$-step forecasts with custom loop.
+2) Expanding window, $h$-step forecasts with a custom function `ts_cv()`.
+It refits the model at each forecast origin $i$ using the observations $Y_1, \dots, Y_i$ and saves the forecast errors for the horizons $1, \dots, h$ in the $i$th row of the output matrix.
+The errors for horizons beyond the end of the time series are recorded as missing values (`np.nan`), so we use `np.nanmean()` to average the errors.
 
 ```{python}
 #| code-fold: false
+
+def ts_cv(y, forecastfunction, h, initial):
+    """Expanding-window cross-validation; returns the matrix of forecast errors 
+    with rows for the forecast origins and columns for the horizons 1, ..., h."""
+    y = np.asarray(y, dtype = float)
+    n = len(y)
+    e = np.full((n - initial, h), np.nan)
+    for row, i in enumerate(range(initial, n)):
+        fc = np.asarray(forecastfunction(y[:i], h))
+        y_test = y[i:i + h]
+        e[row, :len(y_test)] = y_test - fc[:len(y_test)]
+    return e
 
 # Set the forecast horizon (6 months ahead)
 h_target = 6
@@ -261,43 +270,16 @@ h_target = 6
 # Set the initial training size (e.g., first 10 years)
 n_train_initial = 120  # 10 years * 12 months
 
-# Initialize error storage
-e_ets_h = []
-e_arima_h = []
-
-# Loop over time points
-for i in range(n_train_initial, n - h_target):
-    y_train_i = y[:i]
-    y_test_i = y[i:i + h_target]
-    
-    # Fit models
-    m_ets_i = ExponentialSmoothing(y_train_i, seasonal_periods = 12,
-                                    trend = 'add', seasonal = 'add').fit()
-    m_arima_i = auto_arima(y_train_i, seasonal = True, m = 12,
-                            trace = False, error_action = 'ignore',
-                            suppress_warnings = True)
-    
-    # Forecasts
-    fc_ets_i = m_ets_i.forecast(steps = h_target)
-    fc_arima_i = m_arima_i.predict(n_periods = h_target)
-    
-    # Forecast errors
-    e_ets_h.append(y_test_i - fc_ets_i)
-    e_arima_h.append(y_test_i - fc_arima_i)
-
-# Convert to arrays
-e_ets_h = np.array(e_ets_h)
-e_arima_h = np.array(e_arima_h)
+# Compute forecast errors using ts_cv()
+e_ets_h = ts_cv(AirPassengers, lambda z, h: auto_ets(z).forecast(h),
+                h = h_target, initial = n_train_initial)
+e_arima_h = ts_cv(AirPassengers, lambda z, h: pm.auto_arima(z, seasonal = True, m = 12).predict(h),
+                  h = h_target, initial = n_train_initial)
 
 # RMSE calculation for each model and horizon
-rmse_ets_h = np.sqrt(np.mean(e_ets_h ** 2, axis = 0))
-rmse_arima_h = np.sqrt(np.mean(e_arima_h ** 2, axis = 0))
-
-results = pd.DataFrame({
-    'RMSE_ETS_h': rmse_ets_h,
-    'RMSE_ARIMA_h': rmse_arima_h
-})
-print(results)
+pd.DataFrame({"RMSE_ETS_h": np.sqrt(np.nanmean(e_ets_h ** 2, axis = 0)),
+              "RMSE_ARIMA_h": np.sqrt(np.nanmean(e_arima_h ** 2, axis = 0))},
+             index = pd.RangeIndex(1, h_target + 1, name = "h"))
 ```
 
 3) Fixed window (moving window) with a custom loop.
@@ -315,39 +297,27 @@ n_train = 120  # 10 years * 12 months
 e_ets_h = []
 e_arima_h = []
 
-# Loop over time points; can change the step to skip some points
-for i in range(n_train, n - h_target):
-    y_train_i = y[i - n_train:i]
-    y_test_i = y[i:i + h_target]
+# Loop over time points with range(); can change the argument "step" to skip some points
+for i in range(n_train, n - h_target + 1):
+    y_train = AirPassengers.iloc[i - n_train:i]
+    y_test = AirPassengers.iloc[i:i + h_target].to_numpy()
     
     # Fit models
-    m_ets_i = ExponentialSmoothing(y_train_i, seasonal_periods = 12,
-                                    trend = 'add', seasonal = 'add').fit()
-    m_arima_i = auto_arima(y_train_i, seasonal = True, m = 12,
-                            trace = False, error_action = 'ignore',
-                            suppress_warnings = True)
+    m_ets = auto_ets(y_train)
+    m_arima = pm.auto_arima(y_train, seasonal = True, m = 12)
     
     # Forecasts
-    fc_ets_i = m_ets_i.forecast(steps = h_target)
-    fc_arima_i = m_arima_i.predict(n_periods = h_target)
+    fc_ets = m_ets.forecast(steps = h_target).to_numpy()
+    fc_arima = m_arima.predict(n_periods = h_target).to_numpy()
     
     # Forecast errors
-    e_ets_h.append(y_test_i - fc_ets_i)
-    e_arima_h.append(y_test_i - fc_arima_i)
-
-# Convert to arrays
-e_ets_h = np.array(e_ets_h)
-e_arima_h = np.array(e_arima_h)
+    e_ets_h.append(y_test - fc_ets)
+    e_arima_h.append(y_test - fc_arima)
 
 # RMSE calculation for each model and horizon
-rmse_ets_h = np.sqrt(np.mean(e_ets_h ** 2, axis = 0))
-rmse_arima_h = np.sqrt(np.mean(e_arima_h ** 2, axis = 0))
-
-results = pd.DataFrame({
-    'RMSE_ETS_h': rmse_ets_h,
-    'RMSE_ARIMA_h': rmse_arima_h
-})
-print(results)
+pd.DataFrame({"RMSE_ETS_h": np.sqrt(np.mean(np.array(e_ets_h) ** 2, axis = 0)),
+              "RMSE_ARIMA_h": np.sqrt(np.mean(np.array(e_arima_h) ** 2, axis = 0))},
+             index = pd.RangeIndex(1, h_target + 1, name = "h"))
 ```
 
 4) Periodic refits (e.g., yearly), $h$-step-ahead.
@@ -370,22 +340,15 @@ time_since_last_refit = refit_every  # Force refit at first iteration
 e_ets_h = []
 e_arima_h = []
 
-# Initialize models as None
-m_ets_i = None
-m_arima_i = None
-
-# Loop over time points
-for i in range(n_train, n - h_target):
-    y_train_i = y[i - n_train:i]
-    y_test_i = y[i:i + h_target]
+# Loop over time points with range()
+for i in range(n_train, n - h_target + 1):
+    y_train = AirPassengers.iloc[i - n_train:i]
+    y_test = AirPassengers.iloc[i:i + h_target].to_numpy()
     
     if time_since_last_refit >= refit_every:
         # Fit models
-        m_ets_i = ExponentialSmoothing(y_train_i, seasonal_periods = 12,
-                                        trend = 'add', seasonal = 'add').fit()
-        m_arima_i = auto_arima(y_train_i, seasonal = True, m = 12,
-                                trace = False, error_action = 'ignore',
-                                suppress_warnings = True)
+        m_ets = auto_ets(y_train)
+        m_arima = pm.auto_arima(y_train, seasonal = True, m = 12)
         
         # Reset counter
         time_since_last_refit = 0
@@ -394,33 +357,23 @@ for i in range(n_train, n - h_target):
     
     # Forecasts
     # If not refitted, use the last fitted model and forecast further ahead
-    fc_ets_i = m_ets_i.forecast(steps = h_target + time_since_last_refit)
-    fc_arima_i = m_arima_i.predict(n_periods = h_target + time_since_last_refit)
+    fc_ets = m_ets.forecast(steps = h_target + time_since_last_refit).to_numpy()
+    fc_arima = m_arima.predict(n_periods = h_target + time_since_last_refit).to_numpy()
     
     # Select only the relevant forecasts (last h_target steps)
-    fc_ets_select = fc_ets_i[time_since_last_refit:time_since_last_refit + h_target]
-    fc_arima_select = fc_arima_i[time_since_last_refit:time_since_last_refit + h_target]
+    last_h_target = slice(time_since_last_refit, time_since_last_refit + h_target)
     
     # Forecast errors
-    e_ets_h.append(y_test_i - fc_ets_select)
-    e_arima_h.append(y_test_i - fc_arima_select)
+    e_ets_h.append(y_test - fc_ets[last_h_target])
+    e_arima_h.append(y_test - fc_arima[last_h_target])
     
     # Increment counter
     time_since_last_refit += 1
 
-# Convert to arrays
-e_ets_h = np.array(e_ets_h)
-e_arima_h = np.array(e_arima_h)
-
 # RMSE calculation for each model and horizon
-rmse_ets_h = np.sqrt(np.mean(e_ets_h ** 2, axis = 0))
-rmse_arima_h = np.sqrt(np.mean(e_arima_h ** 2, axis = 0))
-
-results = pd.DataFrame({
-    'RMSE_ETS_h': rmse_ets_h,
-    'RMSE_ARIMA_h': rmse_arima_h
-})
-print(results)
+pd.DataFrame({"RMSE_ETS_h": np.sqrt(np.mean(np.array(e_ets_h) ** 2, axis = 0)),
+              "RMSE_ARIMA_h": np.sqrt(np.mean(np.array(e_arima_h) ** 2, axis = 0))},
+             index = pd.RangeIndex(1, h_target + 1, name = "h"))
 ```
 :::
 
@@ -516,27 +469,92 @@ In this case, point forecasts are the same, but interval forecasts differ.
 
 ## Example: Insurance claims forecasting
 
-::: {.callout-tip}
-## Note on R's GAMLSS vs Python's GAM
+We evaluate forecasts of weekly home insurance data using point and interval metrics using alternative models: seasonal naive, ARIMA, and GAMLSS. 
+For GAMLSS (developed in @sec-GAMLSS), we develop ex-post forecasts using the known precipitation data for the forecast week, and ex-ante forecasts where we predict precipitation with a simple univariate model.
+Overall, we compare four combinations of models and forecasts.
 
-The original R version of this example uses GAMLSS (Generalized Additive Models for Location, Scale, and Shape), an R-specific framework for distributional regression. 
-
-In Python, we use standard GAM (Generalized Additive Models) via the `pygam` package, which models the mean parameter with smooth functions. See @sec-GAMLSS for a detailed GAM example with insurance claims data.
-
-The example below demonstrates forecasting evaluation concepts using SARIMAX, which is more straightforward for out-of-sample forecasting when future covariate values are unknown.
-:::
-
-We evaluate forecasts of weekly home insurance data using point and interval metrics with alternative models: seasonal naive and SARIMAX.
 For the cross-validation scheme, we use an expanding window with weekly refits and 4-week-ahead forecasts.
 With 10 years of data, we use the first 9 years for initial training and the last 1 year for testing.
+
+First, we define the functions needed for the forecasts.
+The seasonal naive forecast for the week $T + h$ is the observation from the same week of the last year, $\hat{Y}_T(h) = Y_{T+h-52}$ ($h \leqslant 52$).
+Its prediction intervals are based on the normal distribution, with the standard deviation estimated from the seasonal differences $Y_t - Y_{t-52}$ in the training set.
+The class `NBI` for the GAMLSS with the negative binomial distribution is copied from @sec-GAMLSS.
+The B-splines used for the smooth terms of this model are not defined outside the range of the training data, so for the forecasts, we limit the new values of the variables in the smooth terms to the training range (this corresponds to a constant extrapolation of the smooth terms).
 
 ```{python}
 #| code-fold: false
 
+def snaive(y, h, C = 0.95, m = 52):
+    """Seasonal naive point forecasts and prediction intervals for horizons h <= m."""
+    y = np.asarray(y, dtype = float)
+    fc = y[-m:][:h]
+    sigma = np.sqrt(np.mean((y[m:] - y[:-m]) ** 2))
+    z = stats.norm.ppf(1 - (1 - C) / 2)
+    return fc, fc - z * sigma, fc + z * sigma
+
+class NBI(GenericLikelihoodModel):
+    """Negative binomial regression with log-linear models for both distribution 
+    parameters, the mean mu and the dispersion sigma, var(Y) = mu + sigma * mu^2."""
+
+    def __init__(self, formula_mu, formula_sigma, data):
+        y, X_mu = dmatrices(formula_mu, data, return_type = "dataframe")
+        X_sigma = dmatrix(formula_sigma, data, return_type = "dataframe")
+        # Keep the designs to compute the predictions for new data later
+        self.designs = {"mu": X_mu.design_info, "sigma": X_sigma.design_info}
+        self.k_mu = X_mu.shape[1]
+        exog = pd.concat([X_mu.add_prefix("mu: "), X_sigma.add_prefix("sigma: ")], axis = 1)
+        super().__init__(y.iloc[:, 0], exog)
+        # All coefficients are free parameters (for the correct AIC and degrees of freedom)
+        self.df_model = exog.shape[1] - 1
+        self.df_resid = exog.shape[0] - exog.shape[1]
+
+    def mu_sigma(self, params):
+        mu = np.exp(self.exog[:, :self.k_mu] @ params[:self.k_mu])
+        sigma = np.exp(self.exog[:, self.k_mu:] @ params[self.k_mu:])
+        return mu, sigma
+
+    def loglikeobs(self, params):
+        mu, sigma = self.mu_sigma(params)
+        return stats.nbinom.logpmf(self.endog, 1 / sigma, 1 / (1 + sigma * mu))
+
+    def fit(self, **kwargs):
+        # Start from a constant mean and sigma = 1
+        start = np.zeros(self.exog.shape[1])
+        start[0] = np.log(self.endog.mean())
+        return super().fit(start_params = start, method = "bfgs", maxiter = 5000, disp = False, **kwargs)
+
+def predict_nbi(fit, newdata, train, smooth_vars = ("Precipitation", "Precipitation_lag1", "Week")):
+    """Predict mu and sigma of the fitted NBI model for new data, 
+    limiting the variables in the smooth terms to their range in the training data."""
+    newdata = newdata.copy()
+    for v in smooth_vars:
+        newdata[v] = newdata[v].clip(train[v].min(), train[v].max())
+    (X_mu,) = build_design_matrices([fit.model.designs["mu"]], newdata)
+    (X_sigma,) = build_design_matrices([fit.model.designs["sigma"]], newdata)
+    params = np.asarray(fit.params)
+    k = fit.model.k_mu
+    return np.exp(np.asarray(X_mu) @ params[:k]), np.exp(np.asarray(X_sigma) @ params[k:])
+
+def qnbi(p, mu, sigma):
+    """Quantile function of the negative binomial distribution with the mean mu and dispersion sigma."""
+    return stats.nbinom.ppf(p, 1 / sigma, 1 / (1 + sigma * mu))
+```
+
+The cross-validation loop below takes a long time to run (mostly due to the search for the seasonal ARIMA with the period of 52 weeks), so we ran it once and saved the results.
+
+```{python}
+#| eval: false
+#| code-fold: false
+
 # Read and prepare a weekly time series
-insurance = pd.read_csv('data/insurance_weekly.csv')
-y_claims = insurance['Claims'].values
-n = len(y_claims)
+logconstant = 1
+Y = pd.read_csv("data/insurance_weekly.csv")[["Claims", "Precipitation"]]
+Y["Precipitation_lag1"] = Y["Precipitation"].shift(1)
+Y["Week"] = np.arange(1, len(Y) + 1)
+Y["Claims_ln"] = np.log(Y["Claims"] + logconstant)
+Y["Claims_ln_lag1"] = Y["Claims_ln"].shift(1)
+n = len(Y)
 
 # Set the forecast horizon (4 weeks ahead)
 h_target = 4
@@ -546,133 +564,142 @@ n_train_initial = 9 * 52
 
 # Set confidence level for prediction intervals
 C = 0.95
-alpha = 1 - C
+lower_p = (1 - C) / 2
+upper_p = 1 - lower_p
 
-# Initialize storage for performance metrics
-e_naive_h = []
-e_sarimax_h = []
-c_naive_h = []
-c_sarimax_h = []
-w_naive_h = []
-w_sarimax_h = []
+# Initialize storage for performance metrics: forecast errors (e_h), 
+# coverage (c_h), and interval widths (w_h) for each model
+models = ["naive", "arima", "gamlss_xp", "gamlss_xa"]
+e_h = {model: [] for model in models}
+c_h = {model: [] for model in models}
+w_h = {model: [] for model in models}
 
-# Seasonal naive forecast function
-def seasonal_naive_forecast(y_train, h, seasonal_period = 52):
-    """Generate seasonal naive forecasts"""
-    n_train = len(y_train)
-    fc = np.array([y_train[n_train - seasonal_period + (i % seasonal_period)] 
-                   for i in range(h)])
-    # Simple interval: mean +/- 1.96 * sd of seasonal differences
-    if n_train > seasonal_period:
-        seasonal_diffs = y_train[seasonal_period:] - y_train[:-seasonal_period]
-        se = np.std(seasonal_diffs)
-    else:
-        se = np.std(y_train)
-    lower = fc - 1.96 * se
-    upper = fc + 1.96 * se
-    return fc, lower, upper
+# Loop over time points with range(); can change the argument "step" to skip some points
+for i in range(n_train_initial, n - h_target + 1):
+    # 1. Training and testing sets
+    Y_train = Y.iloc[:i]
+    Y_train_noNA = Y_train.dropna()
+    Y_test = Y.iloc[i:i + h_target].copy()
+    y_test = Y_test["Claims"].to_numpy()
+    
+    # 2. Fit models
+    m_arima = pm.auto_arima(Y_train["Claims"], seasonal = True, m = 52)
+    m_gamlss = NBI("Claims ~ bs(Precipitation, df = 4) + Week + bs(Precipitation_lag1, df = 4) + Claims_ln_lag1",
+                   "~ bs(Week, df = 4)",
+                   data = Y_train_noNA).fit()
+    
+    # 3. Forecasts: point forecasts, lower and upper bounds of the prediction intervals
+    fc = {}
+    
+    # Seasonal naive forecast ("climatology" for the number of claims)
+    fc["naive"] = snaive(Y_train["Claims"], h = h_target, C = C)
+    
+    # ARIMA forecast
+    pred, pred_int = m_arima.predict(n_periods = h_target, return_conf_int = True, alpha = 1 - C)
+    fc["arima"] = (pred.to_numpy(), pred_int[:, 0], pred_int[:, 1])
+    
+    # GAMLSS ex-post forecast
+    pred_mu, pred_sigma = predict_nbi(m_gamlss, Y_test, train = Y_train_noNA)
+    fc["gamlss_xp"] = (pred_mu, 
+                       qnbi(lower_p, pred_mu, pred_sigma), 
+                       qnbi(upper_p, pred_mu, pred_sigma))
+    
+    # GAMLSS ex-ante forecast
+    # Simple precipitation forecast: use naive seasonal forecast
+    last_precip = Y_train["Precipitation"].iloc[-1]
+    Y_test_exante = Y_test.copy()
+    Y_test_exante["Precipitation"] = snaive(Y_train["Precipitation"], h = h_target)[0]
+    Y_test_exante["Precipitation_lag1"] = Y_test_exante["Precipitation"].shift(1, fill_value = last_precip)
+    # Since we have the lagged claims as one of the predictors (unknown when forecasting),
+    # we need to do recursive forecasts for GAMLSS ex-ante
+    pred_mu_xa = np.zeros(h_target)
+    pred_sigma_xa = np.zeros(h_target)
+    for j in range(h_target):
+        pred_mu_1, pred_sigma_1 = predict_nbi(m_gamlss, Y_test_exante.iloc[[j]], train = Y_train_noNA)
+        pred_mu_xa[j] = pred_mu_1[0]
+        pred_sigma_xa[j] = pred_sigma_1[0]
+        # Update lagged claims for next step
+        if j < h_target - 1:
+            Y_test_exante.iloc[j + 1, Y_test_exante.columns.get_loc("Claims_ln_lag1")] = np.log(pred_mu_xa[j] + logconstant)
+    fc["gamlss_xa"] = (pred_mu_xa, 
+                       qnbi(lower_p, pred_mu_xa, pred_sigma_xa), 
+                       qnbi(upper_p, pred_mu_xa, pred_sigma_xa))
+    
+    # 4. Forecast errors, coverage, and interval width
+    for model, (mean, lower, upper) in fc.items():
+        e_h[model].append(y_test - mean)
+        c_h[model].append((y_test >= lower) & (y_test <= upper))
+        w_h[model].append(upper - lower)
 
-# Loop over time points
-for i in range(n_train_initial, n - h_target):
-    y_train_i = y_claims[:i]
-    y_test_i = y_claims[i:i + h_target]
-    
-    # Seasonal naive forecast
-    fc_naive, lower_naive, upper_naive = seasonal_naive_forecast(y_train_i, h_target)
-    
-    # SARIMAX forecast with seasonal component
-    m_sarimax = SARIMAX(y_train_i, order = (1, 0, 1), 
-                        seasonal_order = (1, 0, 1, 52),
-                        enforce_stationarity = False,
-                        enforce_invertibility = False).fit(disp = False)
-    fc_sarimax_obj = m_sarimax.get_forecast(steps = h_target)
-    fc_sarimax = fc_sarimax_obj.predicted_mean
-    fc_sarimax_ci = fc_sarimax_obj.conf_int(alpha = alpha)
-    
-    # Forecast errors`n    e_naive_h.append(y_test_i - fc_naive)`n    e_sarimax_h.append(y_test_i - fc_sarimax)
-    
-    # Forecast coverage
-    c_naive_h.append((y_test_i >= lower_naive) & (y_test_i <= upper_naive))
-    c_sarimax_h.append((y_test_i >= fc_sarimax_ci[:, 0]) & 
-                   (y_test_i <= fc_sarimax_ci[:, 1]))
-    
-    # Forecast interval width
-    w_naive_h.append(upper_naive - lower_naive)
-    w_sarimax_h.append(fc_sarimax_ci[:, 1] - fc_sarimax_ci[:, 0])
+# Convert the lists to matrices (rows are the forecast origins, columns are the horizons)
+e_h = {model: np.array(x) for model, x in e_h.items()}
+c_h = {model: np.array(x) for model, x in c_h.items()}
+w_h = {model: np.array(x) for model, x in w_h.items()}
+```
 
-# Convert to arrays
-e_naive_h = np.array(e_naive_h)
-e_sarimax_h = np.array(e_sarimax_h)
-c_naive_h = np.array(c_naive_h)
-c_sarimax_h = np.array(c_sarimax_h)
-w_naive_h = np.array(w_naive_h)
-w_sarimax_h = np.array(w_sarimax_h)
+```{python}
+#| echo: false
+
+# Save results for later analysis
+# np.savez("data/insurance_forecast_cv.npz", C = C,
+#          **{f"e_{model}_h": e_h[model] for model in models},
+#          **{f"c_{model}_h": c_h[model] for model in models},
+#          **{f"w_{model}_h": w_h[model] for model in models})
+models = ["naive", "arima", "gamlss_xp", "gamlss_xa"]
+with np.load("data/insurance_forecast_cv.npz") as cv:
+    C = float(cv["C"])
+    e_h = {model: cv[f"e_{model}_h"] for model in models}
+    c_h = {model: cv[f"c_{model}_h"] for model in models}
+    w_h = {model: cv[f"w_{model}_h"] for model in models}
+h_target = e_h["naive"].shape[1]
 ```
 
 ```{python}
 # RMSE for each model and horizon
-rmse_naive_h = np.sqrt(np.mean(e_naive_h ** 2, axis = 0))
-rmse_sarimax_h = np.sqrt(np.mean(e_sarimax_h ** 2, axis = 0))
-
-print("RMSE by horizon:")
-results_rmse = pd.DataFrame({
-    'Horizon': range(1, h_target + 1),
-    'RMSE_naive': rmse_naive_h,
-    'RMSE_SARIMAX': rmse_sarimax_h
-})
-print(results_rmse)
+pd.DataFrame({f"RMSE_{model}_h": np.sqrt(np.mean(e_h[model] ** 2, axis = 0)) for model in models},
+             index = pd.RangeIndex(1, h_target + 1, name = "h"))
 ```
 
-The RMSE values show how forecast accuracy changes with the forecast horizon.
+The lowest RMSE across all horizons belongs to the ex-post forecasts from the GAMLSS, however, these forecasts are unfairly better because they use future precipitation data and future (lagged) claim counts.
+The ex-ante GAMLSS forecasts have considerably higher RMSE -- even higher than the naive seasonal model for the horizons of 2 to 4 weeks.
+The RMSE of ARIMA model were second-lowest.
 
 ```{python}
 # Coverage for each model and horizon
-cov_naive_h = np.mean(c_naive_h, axis = 0)
-cov_sarimax_h = np.mean(c_sarimax_h, axis = 0)
-
-print("\nCoverage by horizon:")
-results_cov = pd.DataFrame({
-    'Horizon': range(1, h_target + 1),
-    'Coverage_naive': cov_naive_h,
-    'Coverage_SARIMAX': cov_sarimax_h
-})
-print(results_cov)
+COV = pd.DataFrame({f"Coverage_{model}_h": np.mean(c_h[model], axis = 0) for model in models},
+                   index = pd.RangeIndex(1, h_target + 1, name = "h"))
+print(COV.round(3).to_string())
 
 # Difference from the nominal level
-print(f"\nAbsolute difference from nominal {C} coverage:")
-print(f"Naive:   {np.abs(cov_naive_h - C)}")
-print(f"SARIMAX: {np.abs(cov_sarimax_h - C)}")
+print((COV - C).abs().round(3).to_string())
 ```
 
-The empirical coverage should be close to the nominal 95% level.
+The empirical coverage of ARIMA intervals is the closest to the nominal 95% level, followed by ex-post GAMLSS and the naive model.
+The ex-ante GAMLSS intervals are under-covering the true observations by about 3 percentage points.
 
 ```{python}
 # Average interval width calculation for each model and horizon
-width_naive_h = np.mean(w_naive_h, axis = 0)
-width_sarimax_h = np.mean(w_sarimax_h, axis = 0)
-
-print("\nAverage interval width by horizon:")
-results_width = pd.DataFrame({
-    'Horizon': range(1, h_target + 1),
-    'Width_naive': width_naive_h,
-    'Width_SARIMAX': width_sarimax_h
-})
-print(results_width)
+pd.DataFrame({f"Width_{model}_h": np.mean(w_h[model], axis = 0) for model in models},
+             index = pd.RangeIndex(1, h_target + 1, name = "h"))
 ```
 
-The uncertainty typically increases with the forecast horizon, reflected in wider prediction intervals.
+The GAMLSS intervals of two types are the narrowest, followed by ARIMA, then the naive model.
+The ARIMA intervals become wider with the forecast horizon, as expected for recursive forecasts, while the widths of the naive and GAMLSS intervals stay approximately constant.
+The GAMLSS intervals are obtained from the predicted distribution of claims given the values of predictors, so the ex-ante intervals do not account for the uncertainty of the predicted precipitation and lagged claims, which contributes to their under-coverage.
 
-Overall, this example demonstrates how to evaluate forecasting models using multiple metrics: point forecast accuracy (RMSE), interval coverage (empirical vs nominal), and interval precision (width).
-When multiple models perform similarly on point metrics, interval calibration and operational constraints (computation time, interpretability) guide the final choice.
+Overall, while the GAMLSS provides explanatory power for the incurred weather-related home insurance losses, the model is not that suitable for out-of-sample forecasting when future precipitation is unknown.
+We attempted to forecast precipitation with a simple seasonal naive model, which likely contributed to the poor performance of the ex-ante GAMLSS forecasts.
+Perhaps, more sophisticated precipitation forecasts (not necessarily by us, can be from an external dataset of weather predictions) could improve the ex-ante GAMLSS results, but this remains to be tested.
+For truly out-of-sample forecasting, ARIMA model was the best among the considered alternatives. 
+ARIMA delivered RMSE just below that of the naive model, but the coverage and width of ARIMA prediction intervals were considerably better.
 :::
 
 ## Conclusion
 
 This lecture covered comprehensive evaluation of time series forecasting models:
 
-- We illustrated how to assess point forecasts via RMSE, MAE, and interval forecasts via empirical coverage and average widths.
-- We demonstrated cross-validation schemes for time series: single holdout, expanding window, fixed window, and periodic refits.
+- We illustrated how to assess point forecasts via RMSE, MAE, and interval forecasts via empirical coverage and average widths. See `sklearn.metrics` (e.g., the functions `root_mean_squared_error()`, `mean_absolute_error()`, and `mean_absolute_percentage_error()`) for automatic calculation of some of these and other metrics.
+- We demonstrated data leakage by comparing ex-post and ex-ante forecasts by GAMLSS and compared it against univariate methods.
 - Cross-validation schemes should mirror operational use: match the target horizon, refit cadence, and predictor availability to deployment conditions.
-- Prefer rolling-origin cross-validation to reduce model selection bias and to diagnose overfitting; keep models parsimonious (information criteria help) and always check that assumptions are plausible for future deployment.
+- Prefer rolling-origin cross-validation to reduce model selection bias and to diagnose overfitting; keep models parsimonious (AICc helps) and always check that assumptions are plausible for future deployment.
 - When multiple models perform similarly on point metrics, interval calibration and operational constraints (computation, interpretability) guide the final choice.
-
