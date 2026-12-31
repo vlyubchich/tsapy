@@ -1,30 +1,3 @@
----
-title: "Autoregressive Moving Average (ARMA) Models"
-jupyter: python3
-engine: jupyter
-format:
-    html:
-        code-fold: true
----
-
-```{python}
-#| echo: false
-import numpy as np
-import pandas as pd
-import matplotlib.pyplot as plt
-import seaborn as sns
-
-from statsmodels.graphics.tsaplots import plot_acf, plot_pacf
-from statsmodels.tsa.arima_process import ArmaProcess
-
-sns.set_theme(style = "whitegrid")
-np.set_printoptions(precision = 3)
-np.random.seed(123)
-
-T = 300
-Lag = np.arange(0, 16)
-```
-
 # Autoregressive Moving Average (ARMA) Models
 
 The goal of this lecture is to introduce a broad class of models for stationary time series -- autoregressive moving average (ARMA) models. 
@@ -44,6 +17,25 @@ You should recognize the difference between the AR and MA components and learn h
 
 [**Audio overview**](https://youtu.be/oMMBEoLshRY)
 
+```{python}
+#| echo: true
+
+import numpy as np
+import pandas as pd
+import seaborn as sns
+import matplotlib.pyplot as plt
+import pingouin as pg
+import pmdarima as pm
+from statsmodels.graphics.tsaplots import plot_acf, plot_pacf
+from statsmodels.regression.linear_model import yule_walker
+from statsmodels.tsa.ar_model import ar_select_order
+from statsmodels.tsa.arima.model import ARIMA
+from statsmodels.tsa.arima_process import ArmaProcess
+
+sns.set_theme(style = "whitegrid")
+np.set_printoptions(precision = 3)
+```
+
 
 ## Introduction
 
@@ -57,12 +49,46 @@ Remember that the presence of autocorrelation does not mean that there is a tren
 We start by checking the two conditions for other typical univariate processes: white noise and random walk.
 
 ```{python}
-# (constants initialized above)
-T, Lag[:5]
+# Set seed for reproducible random number generation
+np.random.seed(123)
+T = 300
+Lag = np.arange(16)
 ```
 
 Most of the examples in this lecture are simulated to show how sample autocorrelations may differ from theoretical ones, even if the simulated time series are sampled from a process of a certain type. 
-All simulated series are of length `r T`.
+All simulated series are of length `{python} T`.
+
+```{python}
+# Plot a sample time series with its sample ACF and PACF and, 
+# optionally, the theoretical ACF (RHO) and PACF (ALPHA) above them
+def plot_process(X, RHO = None, ALPHA = None, lags = 24):
+    if RHO is None:
+        fig, sample_axes = plt.subplots(1, 3, figsize = (12, 3.5))
+    else:
+        fig = plt.figure(figsize = (12, 7))
+        grid = fig.add_gridspec(2, 3)
+        for j, (values, name) in enumerate([(RHO, "ACF"), (ALPHA, "PACF")]):
+            ax = fig.add_subplot(grid[0, j + 1])
+            ax.bar(Lag, values, color = 'grey')
+            ax.set_xlabel('Lag')
+            ax.set_ylabel(name)
+            ax.set_title(f"Theoretical {name}")
+        sample_axes = [fig.add_subplot(grid[1, j]) for j in range(3)]
+    sample_axes[0].plot(np.arange(1, len(X) + 1), X)
+    sample_axes[0].set_xlabel('Time')
+    sample_axes[0].set_title("Sample time series")
+    plot_acf(X, lags = lags, zero = False, bartlett_confint = False, ax = sample_axes[1])
+    sample_axes[1].set_title("Sample ACF")
+    plot_pacf(X, lags = lags, zero = False, ax = sample_axes[2])
+    sample_axes[2].set_title("Sample PACF")
+    for ax in sample_axes[1:]:
+        ax.set_xlabel('Lag')
+    # Panel labels A, B, C, ...
+    for ax, tag in zip(fig.axes, "ABCDE"):
+        ax.set_title(tag, loc = 'left', fontweight = 'bold')
+    plt.tight_layout()
+    plt.show()
+```
 
 ::: {.callout-note icon=false}
         
@@ -111,42 +137,18 @@ $${#eq-wn}
 #| fig-cap: "White noise as specified in @eq-wn."
 
 # Theoretical ACF, PACF
-RHO = np.r_[1, np.zeros(Lag.max())] if hasattr(Lag, 'max') else np.r_[1, np.zeros(Lag.max() if False else Lag[-1])]
-# Manually define length 16 for consistency
-RHO = np.r_[1, np.zeros(15)]
+RHO = np.r_[1, np.zeros(Lag.max())]
 
 # Sample data
-X = np.random.normal(scale = 2.0, size = T)
+X = np.random.normal(scale = 2, size = T)
 
-fig = plt.figure(figsize = (12, 9))
-gs = fig.add_gridspec(2, 3, height_ratios = [1, 2])
-
-ax1 = fig.add_subplot(gs[0, 1])
-ax1.bar(Lag, RHO)
-ax1.set_title("Theoretical ACF")
-
-ax2 = fig.add_subplot(gs[0, 2])
-ax2.bar(Lag, RHO)
-ax2.set_title("Theoretical PACF")
-
-ax3 = fig.add_subplot(gs[1, 0])
-ax3.plot(np.arange(T), X)
-ax3.set_title("Sample time series")
-
-ax4 = fig.add_subplot(gs[1, 1])
-plot_acf(X, ax = ax4, lags = 15)
-ax4.set_title("Sample ACF")
-
-ax5 = fig.add_subplot(gs[1, 2])
-plot_pacf(X, ax = ax5, lags = 15, method = "yw")
-ax5.set_title("Sample PACF")
-
-plt.tight_layout(); plt.show()
+# Plots
+plot_process(X, RHO, RHO)
 ```
 
 ::: {.callout-note}
 Remember that ACF(0) = PACF(0) = 1 always. 
-Some R plotting functions show results for the zero lag (e.g., `acf()`), some do not (e.g., `pacf()` and the function `forecast::ggAcf()` used here).
+The functions `plot_acf()` and `plot_pacf()` show results for the zero lag by default; we hide it with the argument `zero = False`.
 :::
 
 ::: {.callout-note icon=false}
@@ -185,16 +187,11 @@ where $X_t \sim \mathrm{i.i.d.}(0, \sigma^2)$ and $\sigma = 2$.
 #| label: fig-rw
 #| fig-cap: "Zero-mean random walk as specified in @eq-rw."
 
+# Sample data
 RW0 = np.cumsum(X)
 
-fig, axes = plt.subplots(1, 3, figsize = (12, 3))
-axes[0].plot(RW0)
-axes[0].set_title("Sample time series")
-plot_acf(RW0, ax = axes[1], lags = 15)
-axes[1].set_title("Sample ACF")
-plot_pacf(RW0, ax = axes[2], lags = 15, method = "yw")
-axes[2].set_title("Sample PACF")
-plt.tight_layout(); plt.show()
+# Plots
+plot_process(RW0)
 ```
 
 Random walk may look very different if the i.i.d. process has a non-zero mean. 
@@ -208,16 +205,11 @@ where $X_t \sim \mathrm{i.i.d.}(a, \sigma^2)$, $a = 0.2$, and $\sigma = 2$.
 #| label: fig-rw2
 #| fig-cap: "Random walk with drift as specified in @eq-rw2."
 
+# Sample data
 RW2 = np.cumsum(X + 0.2)
 
-fig, axes = plt.subplots(1, 3, figsize = (12, 3))
-axes[0].plot(RW2)
-axes[0].set_title("Sample time series")
-plot_acf(RW2, ax = axes[1], lags = 15)
-axes[1].set_title("Sample ACF")
-plot_pacf(RW2, ax = axes[2], lags = 15, method = "yw")
-axes[2].set_title("Sample PACF")
-plt.tight_layout(); plt.show()
+# Plots
+plot_process(RW2)
 ```
 
 
@@ -427,40 +419,16 @@ where $\epsilon_t \sim N(0,\sigma^2)$, $\phi_1=0.6$, and $\sigma = 1$.
 #| label: fig-ar1
 #| fig-cap: "AR(1) process as specified in @eq-ar1."
 
+# Theoretical ACF, PACF
 phi = 0.6
 RHO = phi ** Lag
-ALPHA = np.r_[1, phi, np.zeros(Lag.max() - 1 if hasattr(Lag, 'max') else 14)]
+ALPHA = np.r_[1, phi, np.zeros(Lag.max() - 1)]
 
-# Sample data using ArmaProcess (note sign convention: ar params include leading 1 and negatives)
-ar = np.r_[1, -phi]
-ma = np.array([1.0])
-aproc = ArmaProcess(ar, ma)
-X = aproc.generate_sample(nsample = T)
+# Sample data; the burn-in period removes the effect of the zero starting value
+X = ArmaProcess.from_coeffs(arcoefs = [phi]).generate_sample(nsample = T, burnin = 100)
 
-fig = plt.figure(figsize = (12, 9))
-gs = fig.add_gridspec(2, 3, height_ratios = [1, 2])
-
-ax1 = fig.add_subplot(gs[0, 1])
-ax1.bar(Lag, RHO)
-ax1.set_title("Theoretical ACF")
-
-ax2 = fig.add_subplot(gs[0, 2])
-ax2.bar(Lag, ALPHA[:len(Lag)])
-ax2.set_title("Theoretical PACF")
-
-ax3 = fig.add_subplot(gs[1, 0])
-ax3.plot(X)
-ax3.set_title("Sample time series")
-
-ax4 = fig.add_subplot(gs[1, 1])
-plot_acf(X, ax = ax4, lags = 15)
-ax4.set_title("Sample ACF")
-
-ax5 = fig.add_subplot(gs[1, 2])
-plot_pacf(X, ax = ax5, lags = 15, method = "yw")
-ax5.set_title("Sample PACF")
-
-plt.tight_layout(); plt.show()
+# Plots
+plot_process(X, RHO, ALPHA)
 ```
 
 See the plots for the following AR(1) process in @fig-ar2 (only the coefficient $\phi_1$ changed from the previous specification):
@@ -472,39 +440,16 @@ $${#eq-ar2}
 #| label: fig-ar2
 #| fig-cap: "AR(1) process as specified in @eq-ar2."
 
+# Theoretical ACF, PACF
 phi = -0.6
 RHO = phi ** Lag
-ALPHA = np.r_[1, phi, np.zeros(Lag.max() - 1 if hasattr(Lag, 'max') else 14)]
+ALPHA = np.r_[1, phi, np.zeros(Lag.max() - 1)]
 
-ar = np.r_[1, -phi]
-ma = np.array([1.0])
-aproc = ArmaProcess(ar, ma)
-X = aproc.generate_sample(nsample = T)
+# Sample data; the burn-in period removes the effect of the zero starting value
+X = ArmaProcess.from_coeffs(arcoefs = [phi]).generate_sample(nsample = T, burnin = 100)
 
-fig = plt.figure(figsize = (12, 9))
-gs = fig.add_gridspec(2, 3, height_ratios = [1, 2])
-
-ax1 = fig.add_subplot(gs[0, 1])
-ax1.bar(Lag, RHO)
-ax1.set_title("Theoretical ACF")
-
-ax2 = fig.add_subplot(gs[0, 2])
-ax2.bar(Lag, ALPHA[:len(Lag)])
-ax2.set_title("Theoretical PACF")
-
-ax3 = fig.add_subplot(gs[1, 0])
-ax3.plot(X)
-ax3.set_title("Sample time series")
-
-ax4 = fig.add_subplot(gs[1, 1])
-plot_acf(X, ax = ax4, lags = 15)
-ax4.set_title("Sample ACF")
-
-ax5 = fig.add_subplot(gs[1, 2])
-plot_pacf(X, ax = ax5, lags = 15, method = "yw")
-ax5.set_title("Sample PACF")
-
-plt.tight_layout(); plt.show()
+# Plots
+plot_process(X, RHO, ALPHA)
 ```
 
 ACF of the AR(1) model takes two graphical forms depending on whether the coefficient $\phi_{1}$ is positive or negative. 
@@ -734,44 +679,16 @@ where $\epsilon_t \sim N(0,\sigma^2)$, $\theta_1=0.3$, and $\sigma = 1$, see plo
 #| label: fig-ma1
 #| fig-cap: "MA(1) as specified in @eq-ma1."
 
+# Theoretical ACF, PACF
 theta = 0.3
-RHO = np.r_[1, theta / (1 + theta ** 2), np.zeros(14)]
-
-# Theoretical PACF for MA(1): formula in text; build up to lag 15
-h = np.arange(0, 16)
-ALPHA = np.zeros_like(h, dtype = float)
-ALPHA[0] = 1.0
-ALPHA[1:] = - ((-theta) ** h[1:] * (1 - theta ** 2)) / (1 - theta ** (2 * (h[1:] + 1)))
+RHO = np.r_[1, theta / (1 + theta ** 2), np.zeros(Lag.max() - 1)]
+ALPHA = ArmaProcess.from_coeffs(macoefs = [theta]).pacf(lags = len(Lag))
 
 # Sample data
-ma = np.r_[1, theta]
-ar = np.array([1.0])
-X = ArmaProcess(ar, ma).generate_sample(nsample = T)
+X = ArmaProcess.from_coeffs(macoefs = [theta]).generate_sample(nsample = T, burnin = 100)
 
-fig = plt.figure(figsize = (12, 9))
-gs = fig.add_gridspec(2, 3, height_ratios = [1, 2])
-
-ax1 = fig.add_subplot(gs[0, 1])
-ax1.bar(Lag, RHO)
-ax1.set_title("Theoretical ACF")
-
-ax2 = fig.add_subplot(gs[0, 2])
-ax2.bar(Lag, ALPHA[:len(Lag)])
-ax2.set_title("Theoretical PACF")
-
-ax3 = fig.add_subplot(gs[1, 0])
-ax3.plot(X)
-ax3.set_title("Sample time series")
-
-ax4 = fig.add_subplot(gs[1, 1])
-plot_acf(X, ax = ax4, lags = 15)
-ax4.set_title("Sample ACF")
-
-ax5 = fig.add_subplot(gs[1, 2])
-plot_pacf(X, ax = ax5, lags = 15, method = "yw")
-ax5.set_title("Sample PACF")
-
-plt.tight_layout(); plt.show()
+# Plots
+plot_process(X, RHO, ALPHA)
 ```
 
 For the MA(1) process with negative $\theta_1$,
@@ -784,41 +701,16 @@ where $\epsilon_t \sim N(0,\sigma^2)$, $\theta_1=-0.3$, and $\sigma = 1$, see pl
 #| label: fig-ma2
 #| fig-cap: "MA(1) as specified in @eq-ma2."
 
+# Theoretical ACF, PACF
 theta = -0.3
-RHO = np.r_[1, theta / (1 + theta ** 2), np.zeros(14)]
-h = np.arange(0, 16)
-ALPHA = np.zeros_like(h, dtype = float)
-ALPHA[0] = 1.0
-ALPHA[1:] = - ((-theta) ** h[1:] * (1 - theta ** 2)) / (1 - theta ** (2 * (h[1:] + 1)))
+RHO = np.r_[1, theta / (1 + theta ** 2), np.zeros(Lag.max() - 1)]
+ALPHA = ArmaProcess.from_coeffs(macoefs = [theta]).pacf(lags = len(Lag))
 
-ma = np.r_[1, theta]
-ar = np.array([1.0])
-X = ArmaProcess(ar, ma).generate_sample(nsample = T)
+# Sample data
+X = ArmaProcess.from_coeffs(macoefs = [theta]).generate_sample(nsample = T, burnin = 100)
 
-fig = plt.figure(figsize = (12, 9))
-gs = fig.add_gridspec(2, 3, height_ratios = [1, 2])
-
-ax1 = fig.add_subplot(gs[0, 1])
-ax1.bar(Lag, RHO)
-ax1.set_title("Theoretical ACF")
-
-ax2 = fig.add_subplot(gs[0, 2])
-ax2.bar(Lag, ALPHA[:len(Lag)])
-ax2.set_title("Theoretical PACF")
-
-ax3 = fig.add_subplot(gs[1, 0])
-ax3.plot(X)
-ax3.set_title("Sample time series")
-
-ax4 = fig.add_subplot(gs[1, 1])
-plot_acf(X, ax = ax4, lags = 15)
-ax4.set_title("Sample ACF")
-
-ax5 = fig.add_subplot(gs[1, 2])
-plot_pacf(X, ax = ax5, lags = 15, method = "yw")
-ax5.set_title("Sample PACF")
-
-plt.tight_layout(); plt.show()
+# Plots
+plot_process(X, RHO, ALPHA)
 ```
 
 
@@ -918,79 +810,81 @@ Consider a univariate time series $Y_t$ of 1918--2017 annual landings of golden 
 ```{python}
 #| code-fold: false
 
-from pathlib import Path
-from statsmodels.tsa.stattools import acf as sm_acf, pacf as sm_pacf
-from statsmodels.tsa.arima.model import ARIMA
-import scipy.stats as stats
-
-DATA_DIR = Path("data")
-
-D = pd.read_csv(DATA_DIR / "tilefish.csv")
-D = D.sort_values("Year")
-Y = pd.Series(D["Landings"].values, index = D["Year"].values, name = "Landings")
+D = pd.read_csv("data/tilefish.csv")
+Y = pd.Series(D["Landings"].to_numpy(), 
+              index = pd.PeriodIndex(D["Year"].astype(str), freq = "Y"), 
+              name = "Landings")
 ```
 
-First, plot the data (@fig-Yt).
+First, plot the data (@fig-yt).
 
 ```{python}
-#| label: fig-Yt
+#| label: fig-yt
 #| fig-cap: "Annual golden tilefish landings."
 
-fig, ax = plt.subplots(1, 1, figsize = (8, 3))
-ax.plot(Y.index, Y.values, color = "black")
-ax.set_xlabel("Year")
-ax.set_ylabel("Landings (tonne)")
-plt.tight_layout(); plt.show()
+fig, ax = plt.subplots(figsize = (8, 5))
+ax.plot(Y.index.year, Y, color = 'black')
+ax.set_xlabel('Year')
+ax.set_ylabel('Landings (tonne)')
+plt.tight_layout()
+plt.show()
 ```
 
 ::: {.callout-note}
 There are some missing values in the time series, which present a problem for model fitting.
 Generally, ARMA models assume the input time series is ordered chronologically, with the same time differences between all consecutive observations (equally-spaced time series); these models cannot handle missing values.
-Omitting the missing values to bridge the gaps, such as using the function `na.omit()`, is not recommended since it breaks the time sequence (the time series becomes unequally-spaced) and may bias estimates of the time dependencies.
-Some functions may work with missing values, but their ways of handling the NAs may differ.
-For example, `acf()` with the argument `na.action = na.pass` computes the ACF using all available pairs of observations, and `arima()` generally allows missing values.
+Omitting the missing values to bridge the gaps, such as using the method `dropna()`, is not recommended since it breaks the time sequence (the time series becomes unequally-spaced) and may bias estimates of the time dependencies.
+Some functions may work with missing values, but their ways of handling the missing values may differ.
+For example, the function `acf()` from `statsmodels` with the argument `missing = "conservative"` computes the ACF using all available pairs of observations, and `ARIMA()` from `statsmodels` generally allows missing values.
 However, one may prefer to impute missing values, with commonly used methods like linear interpolation of neighboring observations or an AR model.
 :::
 
-Since we are just learning about AR models, consider filling in the missing values using linear interpolation (@fig-Yt2).
+Since we are just learning about AR models, consider filling in the missing values using linear interpolation (@fig-yt2).
 
 ```{python}
 #| code-fold: false
 
-# Linear interpolation to impute missing values (if any)
-Y_interp = pd.Series(Y).replace([np.inf, -np.inf], np.nan)
-Y_interp = Y_interp.interpolate(method = "linear", limit_direction = "both")
+Y = Y.interpolate(method = "linear")
 ```
 
 ```{python}
-#| label: fig-Yt2
+#| label: fig-yt2
 #| fig-cap: "Annual golden tilefish landings, with the imputed values shown in red."
 
-is_na = np.isnan(D["Landings"].values)
-fig, ax = plt.subplots(1, 1, figsize = (8, 3))
-ax.plot(Y_interp.index, Y_interp.values, color = "black")
-ax.scatter(Y.index[is_na], Y_interp.values[is_na], facecolor = "red", edgecolor = "black")
-ax.set_xlabel("Year")
-ax.set_ylabel("Landings (tonne)")
-plt.tight_layout(); plt.show()
+fig, ax = plt.subplots(figsize = (8, 5))
+ax.plot(Y.index.year, Y, color = 'black')
+ax.scatter(Y.index.year, Y, color = np.where(D["Landings"].isna(), 'red', 'white'), 
+           edgecolors = 'black', zorder = 3)
+ax.set_xlabel('Year')
+ax.set_ylabel('Landings (tonne)')
+plt.tight_layout()
+plt.show()
 ```
 
-If no obvious trend, plot sample ACF and PACF (@fig-Ytacf).
+If no obvious trend, plot sample ACF and PACF (@fig-ytacf).
 
 ```{python}
-#| label: fig-Ytacf
+#| label: fig-ytacf
 #| fig-cap: "Estimated ACF and PACF of the annual golden tilefish landings $Y_t$."
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
-plot_acf(Y_interp, ax = axes[0], lags = 15)
-axes[0].set_title("")
-plot_pacf(Y_interp, ax = axes[1], lags = 15, method = "yw")
-axes[1].set_title("")
-plt.tight_layout(); plt.show()
+fig, axes = plt.subplots(1, 2, figsize = (10, 4))
+
+plot_acf(Y, lags = 20, zero = False, bartlett_confint = False, ax = axes[0])
+axes[0].set_xlabel('Lag (years)')
+axes[0].set_ylabel('ACF')
+axes[0].set_title('A')
+
+plot_pacf(Y, lags = 20, zero = False, ax = axes[1])
+axes[1].set_xlabel('Lag (years)')
+axes[1].set_ylabel('PACF')
+axes[1].set_title('B')
+
+plt.tight_layout()
+plt.show()
 ```
 
-The *ACF decays faster than linearly* (some indication of stationarity), even though the autocorrelations are statistically significant up to the lag of 6 years (@fig-Ytacf A).
-The *PACF is non-zero up to lag 2* (cuts off after lag 2; @fig-Ytacf B). 
+The *ACF decays faster than linearly* (some indication of stationarity), even though the autocorrelations are statistically significant up to the lag of 6 years (@fig-ytacf A).
+The *PACF is non-zero up to lag 2* (cuts off after lag 2; @fig-ytacf B). 
 There is another significant spike at lag 7, but it is likely due to the sample variability and can be ignored.
 Knowing the expected behavior of ACF and PACF for ARMA models (see @tbl-arma), AR(2) can be suggested in this case, which is equivalent to ARMA(2,0). 
 
@@ -998,58 +892,53 @@ Given the potential sample variability affecting the estimates of ACF and PACF, 
 For example, we can check other suitable combinations: ARMA(1,0) and ARMA(1,1). 
 
 We need some quantitative criteria to select the best model.
-The code below uses a 'manual' approach of calculating Akaike and Bayesian information criteria (AIC and BIC) to select the model from the specified set, but the next section lists R functions that do it more automatically.
+The code below uses a 'manual' approach of calculating Akaike and Bayesian information criteria (AIC and BIC) to select the model from the specified set, but the next section lists Python functions that do it more automatically.
 
 ```{python}
 #| code-fold: false
 
-# Model selection for ARMA among a small set
-candidates = [(2, 0), (1, 0), (1, 1)]
-rows = []
-for p, q in candidates:
-    mod = ARIMA(Y_interp, order = (p, 0, q)).fit()
-    rows.append({"p": p, "q": q, "aic": mod.aic, "bic": mod.bic})
-pd.DataFrame(rows)
+# Combinations of p and q
+results = pd.DataFrame({"p": [2, 1, 1], 
+                        "q": [0, 0, 1]})
+
+# For each combination, fit the model and extract AIC and BIC values
+for i, row in results.iterrows():
+    mod = ARIMA(Y, order = (row["p"], 0, row["q"])).fit()
+    results.loc[i, "aic"] = mod.aic
+    results.loc[i, "bic"] = mod.bic
+results
 ```
 
 
 ### Automatic model selection
 
-The function `stats::ar()` by default uses the Yule--Walker method to estimate the coefficients and AIC to select the best order for AR($p$) model, where the maximum of $p$ can be set by the user.
+The function `ar_select_order()` from `statsmodels` fits AR($p$) models of all orders up to `maxlag` (using conditional least squares on a common estimation sample) and selects the best order using the information criterion specified by the argument `ic`.
 
 ```{python}
 #| code-fold: false
 
-# Rough AR order search by AIC using ARIMA with q = 0
-orders = []
-for p in range(0, 12):
-    try:
-        m = ARIMA(Y_interp, order = (p, 0, 0)).fit()
-        orders.append((p, m.aic, m.bic))
-    except Exception:
-        orders.append((p, np.inf, np.inf))
-pd.DataFrame(orders, columns = ["p", "AIC", "BIC"]).sort_values("BIC").head(5)
+ar_aic = ar_select_order(Y, maxlag = 11, ic = "aic")
+ar2 = ar_aic.model.fit()
+ar2.params
 ```
 
-The function `funtimes::ARest()` is a wrapper for `stats::ar()`. 
-It adds a difference-based estimator by @Hall:VanKeilegom:2003, which is now used by default, and also switches between BIC or AIC as the model selection criterion. 
-The selection is still done only for the order $p$ in AR($p$), without considering the possibility of MA terms.
+Switch to BIC as the model selection criterion:
 
 ```{python}
 #| code-fold: false
 
-# Select best AR(p) by BIC among p = 0..11
-best = min(orders, key = lambda t: t[2])
-{"best_p_by_BIC": best[0], "BIC": best[2]}
+ar_bic = ar_select_order(Y, maxlag = 11, ic = "bic")
+ar_bic.model.fit().params
 ```
 
-To check the correspondence with `stats::ar()`, change the method and fix the `ar.order` (turn off its automatic selection):
+The selection is done only for the order $p$ in AR($p$), without considering the possibility of MA terms.
+The estimates also depend on the estimation method. 
+For example, the Yule--Walker estimates of the AR(2) coefficients are
 ```{python}
 #| code-fold: false
 
-# Fit AR(2) explicitly on Y_interp for comparison
-ar2 = ARIMA(Y_interp, order = (2, 0, 0)).fit()
-{"AR2_params": ar2.params.to_dict(), "AR2_aic": ar2.aic, "AR2_bic": ar2.bic}
+phi_yw, sigma_yw = yule_walker(Y, order = 2, method = "mle")
+phi_yw
 ```
 
 ::: {.callout-note}
@@ -1057,127 +946,116 @@ BIC selects more parsimonious models than AIC does.
 Such simpler models are usually preferred for forecasting tasks.
 :::
 
-The function `fable::ARIMA()` searches over possible ARMA models within some order constraints (the default maximal orders and search strategy are different from the two functions above -- see help files for each function in R). 
-This function is a successor of the function `forecast::auto.arima()` and is probably the most comprehensive R function for estimating and selecting ARMA models. 
+The function `auto_arima()` from the package `pmdarima` searches over possible ARMA models within some order constraints (see its documentation for the default maximal orders and search strategy). 
+This function is probably the most comprehensive Python function for estimating and selecting ARMA models. 
 It allows to fit and select not only ARMA($p,q$) models, but also more complex models that will be described later in the course.
 
-```{r}
+```{python}
 #| code-fold: false
 
-library(fable)
-m <- as_tsibble(Y) %>% 
-    model(ARIMA(Y ~ 1, ic = "bic"))
-report(m)
+m_auto = pm.auto_arima(Y, seasonal = False, information_criterion = "bic")
+m_auto.summary()
 ```
 
-The AIC in `ar()` selects AR(2), while BIC in `funtimes::ARest()` and `fable::ARIMA()` selects AR(1).
-Note, the `ar()` estimates suggest a model that might be close to being nonstationary, since the absolute value of the estimated coefficient is close to 1.
+The AIC in `ar_select_order()` selects AR(2), while BIC in `ar_select_order()` and `auto_arima()` selects AR(1).
+Note, the AR(2) estimates suggest a model that might be close to being nonstationary, since the absolute value of the first estimated coefficient is close to 1.
 Formally check the stationarity of the AR(2) model below.
 
 ```{python}
 #| code-fold: false
 
-# Check stationarity of AR(2): roots of 1 - phi1*z - phi2*z^2
-phi1 = ar2.arparams[0] if hasattr(ar2, "arparams") else ar2.params.get("ar.L1", np.nan)
-phi2 = ar2.arparams[1] if hasattr(ar2, "arparams") else ar2.params.get("ar.L2", np.nan)
-coeffs = [1.0, -phi1, -phi2]
-roots = np.roots(coeffs)
-{"roots": roots, "all(|root|>1)": bool(np.all(np.abs(roots) > 1))}
+# Calculate the roots of characteristic polynomial
+phi_hat = ar2.params.drop("const")
+roots = np.polynomial.polynomial.polyroots(np.r_[1, -phi_hat])
+
+# The AR model is causal (future-independent) 
+# and stationary if |roots| > 1
+bool(np.all(np.abs(roots) > 1))
 ```
 
 For now, continue with the model ARMA(1,0), which is equivalent to AR(1). 
-Our next step is the residual diagnostics -- check the residuals for homoskedasticity, uncorrelatedness, and normality (@fig-resfable).
+Our next step is the residual diagnostics -- check the residuals for homoskedasticity, uncorrelatedness, and normality (@fig-resdiag).
 
 ```{python}
-#| label: fig-resfable
-#| fig-cap: "Residual diagnostics for an ARMA(1,0) model (Python)."
+#| label: fig-resdiag
+#| fig-cap: "Residual diagnostics for the ARMA(1,0) model using the method `plot_diagnostics()`."
 
-m = ARIMA(Y_interp, order = (1, 0, 0)).fit()
-e = m.resid
-
-fig, axes = plt.subplots(2, 2, figsize = (12, 8))
-axes[0, 0].plot(e)
-axes[0, 0].set_title("Residuals")
-plot_acf(e, ax = axes[0, 1], lags = 15)
-axes[0, 1].set_title("ACF of residuals")
-stats.probplot(e, dist = "norm", plot = axes[1, 0])
-axes[1, 0].set_title("QQ-plot")
-
-# Forecast 10 steps ahead
-fc = m.get_forecast(steps = 10)
-fc_mean = fc.predicted_mean
-fc_ci = fc.conf_int(alpha = 0.05)
-
-axes[1, 1].plot(Y_interp.index, Y_interp.values, color = "black", label = "Observed")
-future_years = np.arange(Y_interp.index.max() + 1, Y_interp.index.max() + 1 + 10)
-axes[1, 1].plot(future_years, fc_mean.values, color = "tab:orange", label = "Forecast")
-axes[1, 1].fill_between(future_years, fc_ci.iloc[:, 0], fc_ci.iloc[:, 1], color = "orange", alpha = 0.2, label = "95% CI")
-axes[1, 1].legend()
-axes[1, 1].set_title("10-step forecast")
-
-plt.tight_layout(); plt.show()
+m = ARIMA(Y, order = (1, 0, 0)).fit()
+fig = m.plot_diagnostics(figsize = (10, 7), lags = 20)
+plt.tight_layout()
+plt.show()
 ```
 
-If the residuals do not violate the assumptions, proceed with forecasting (@fig-fcstfable).
-
-```{python}
-#| label: fig-fcstfable
-#| fig-cap: "Predictions 10 steps ahead from the ARMA(1,0) model (Python)."
-
-fig, ax = plt.subplots(1, 1, figsize = (8, 3))
-ax.plot(Y_interp.index, Y_interp.values, color = "black", label = "Observed")
-ax.plot(future_years, fc_mean.values, color = "tab:orange", label = "Forecast")
-ax.fill_between(future_years, fc_ci.iloc[:, 0], fc_ci.iloc[:, 1], color = "orange", alpha = 0.2)
-ax.legend()
-plt.tight_layout(); plt.show()
-```
-
-However, the syntax and outputs of the package `fable` are quite different from the typical R alternatives.
-See @fig-res with results still plotted using the package `ggplot2`, but obtained using the base-R functions. 
-Also, see the base-R function `tsdiag()` for residual diagnostics.
+The method `plot_diagnostics()` provides a quick overview, but we can also extract the residuals from the fitted model and create custom plots (@fig-res).
+Also, see the function `acorr_ljungbox()` and the method `test_serial_correlation()` for formal tests of residual autocorrelation.
 
 ```{python}
 #| label: fig-res
-#| fig-cap: "Residual diagnostics and 10-step forecast from ARMA(1,0) model (Python)."
+#| fig-cap: "Residual diagnostics for the ARMA(1,0) model: residuals over time (A), their sample ACF (B), and Q-Q plot (C)."
 
-m = ARIMA(Y_interp, order = (1, 0, 0)).fit()
 e = m.resid
 
-fig, axes = plt.subplots(3, 1, figsize = (10, 9))
-axes[0].plot(e)
-axes[0].set_ylabel("Residuals")
-plot_acf(e, ax = axes[1], lags = 15)
-axes[1].set_title("")
-qq_ax = axes[2]
-stats.probplot(e, dist = "norm", plot = qq_ax)
-qq_ax.set_xlabel("Standard normal quantiles")
-plt.tight_layout(); plt.show()
+fig = plt.figure(figsize = (10, 7))
+grid = fig.add_gridspec(2, 2)
 
-fc = m.get_forecast(steps = 10)
-fc_mean = fc.predicted_mean
-fc_ci = fc.conf_int(alpha = 0.05)
-fig, ax = plt.subplots(1, 1, figsize = (10, 3))
-ax.plot(Y_interp.index, Y_interp.values, color = "black")
-future_years = np.arange(Y_interp.index.max() + 1, Y_interp.index.max() + 1 + 10)
-ax.plot(future_years, fc_mean.values, color = "tab:orange")
-ax.fill_between(future_years, fc_ci.iloc[:, 0], fc_ci.iloc[:, 1], color = "orange", alpha = 0.2)
-ax.set_ylabel("Landings (tonne)")
-plt.tight_layout(); plt.show()
+ax = fig.add_subplot(grid[0, :])
+ax.plot(e.index.year, e, color = 'black')
+ax.set_xlabel('Year')
+ax.set_ylabel('Residuals')
+ax.set_title('A')
+
+ax = fig.add_subplot(grid[1, 0])
+plot_acf(e, lags = 20, zero = False, bartlett_confint = False, ax = ax)
+ax.set_xlabel('Lag (years)')
+ax.set_ylabel('ACF')
+ax.set_title('B')
+
+ax = fig.add_subplot(grid[1, 1])
+pg.qqplot(e, dist = 'norm', confidence = 0.95, ax = ax)
+ax.set_title('C')
+
+plt.tight_layout()
+plt.show()
 ```
 
-Using the estimated residuals, $\hat{\epsilon}_t = Y_t - \hat{Y}_t$, we can get the 'fitted' values, $\hat{Y}_t$ (technically, these are one-step-ahead predictions), see @fig-Ytfit.
+If the residuals do not violate the assumptions, proceed with forecasting (@fig-fcst).
 
 ```{python}
-#| label: fig-Ytfit
+#| label: fig-fcst
+#| fig-cap: "Predictions 10 steps ahead from the ARMA(1,0) model, with 80% and 95% prediction intervals."
+
+fcst = m.get_forecast(steps = 10)
+years = fcst.predicted_mean.index.year
+
+fig, ax = plt.subplots(figsize = (8, 5))
+ax.plot(Y.index.year, Y, color = 'black')
+for level, alpha in [(95, 0.2), (80, 0.4)]:
+    interval = fcst.conf_int(alpha = 1 - level / 100)
+    ax.fill_between(years, interval.iloc[:, 0], interval.iloc[:, 1], 
+                    color = 'C0', alpha = alpha, label = f'{level}% interval')
+ax.plot(years, fcst.predicted_mean, color = 'C0', label = 'Forecast')
+ax.set_xlabel('Year')
+ax.set_ylabel('Landings (tonne)')
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+Using the estimated residuals, $\hat{\epsilon}_t = Y_t - \hat{Y}_t$, we can get the 'fitted' values, $\hat{Y}_t$ (technically, these are one-step-ahead predictions), see @fig-ytfit.
+
+```{python}
+#| label: fig-ytfit
 #| fig-cap: "Observed time series (black) and one-step-ahead predictions (blue) from the ARMA(1,0) model."
 
-fitted = Y_interp - e
-fig, ax = plt.subplots(1, 1, figsize = (8, 3))
-ax.plot(Y_interp.index, Y_interp.values, color = "black", label = "Observed")
-ax.plot(Y_interp.index, fitted.values, color = "tab:blue", label = "Fitted")
-ax.set_ylabel("Landings (tonne)")
-ax.legend()
-plt.tight_layout(); plt.show()
+Fit = Y - e
+
+fig, ax = plt.subplots(figsize = (8, 5))
+ax.plot(Y.index.year, Y, color = 'black')
+ax.plot(Fit.index.year, Fit, color = 'blue')
+ax.set_xlabel('Year')
+ax.set_ylabel('Landings (tonne)')
+plt.tight_layout()
+plt.show()
 ```
 
 
@@ -1203,4 +1081,4 @@ Methods to compare competing models may involve
 * diagnostics checks of residuals (discard models if their residuals do not pass the tests);
 * comparisons of models on a testing set (PMAE, PRMSE, coverage, and width of prediction intervals). 
 
-For each of these options, there are multiple R functions available, or can be written from scratch.
+For each of these options, there are multiple Python functions available, or can be written from scratch.
