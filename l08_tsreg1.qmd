@@ -1,34 +1,3 @@
----
-title: "Time Series Regression with Trends"
-jupyter: python3
-engine: jupyter
-format:
-  html:
-    code-fold: true
----
-
-```{python}
-#| echo: false
-import numpy as np
-import pandas as pd
-import matplotlib.pyplot as plt
-import seaborn as sns
-
-from pathlib import Path
-
-from statsmodels.graphics.tsaplots import plot_acf
-from statsmodels.tsa.stattools import adfuller
-from statsmodels.tsa.vector_ar.vecm import coint_johansen
-import statsmodels.api as sm
-import scipy.stats as stats
-
-sns.set_theme(style = "whitegrid")
-np.set_printoptions(precision = 3)
-np.random.seed(123)
-
-DATA_DIR = Path("data")
-```
-
 # Time Series Regression with Trends
 
 The goal of this lecture is to introduce methods of handling nonstationary time series in regression models. 
@@ -46,6 +15,26 @@ You will become familiar with the problem of spurious correlation (regression) a
 
 [**Audio overview**](https://youtu.be/Y8KatyCy0nY)
 
+```{python}
+#| echo: true
+
+import numpy as np
+import pandas as pd
+import seaborn as sns
+import matplotlib.pyplot as plt
+import pingouin as pg
+import scipy.stats as stats
+import statsmodels.formula.api as smf
+from statsmodels.graphics.tsaplots import plot_acf
+from statsmodels.sandbox.stats.runs import runstest_1samp
+from statsmodels.tsa.arima_process import ArmaProcess
+from statsmodels.tsa.stattools import adfuller
+from statsmodels.tsa.vector_ar.vecm import coint_johansen
+
+sns.set_theme(style = "whitegrid")
+np.set_printoptions(precision = 3)
+```
+
 
 ## Spurious correlation
 
@@ -58,15 +47,21 @@ Such matching patterns include trends, periodic fluctuations (seasonality), and 
 
 np.random.seed(123)
 T = 300
-Xt = np.random.normal(size = T)
-Yt = np.random.normal(size = T)
+t = np.arange(1, T + 1)
+Xt = pd.Series(np.random.normal(size = T), index = t)
+Yt = pd.Series(np.random.normal(size = T), index = t)
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
-axes[0].plot(Xt, color = "black")
-axes[0].set_title("Xt")
-axes[1].plot(Yt, color = "black")
-axes[1].set_title("Yt")
-plt.tight_layout(); plt.show()
+fig, axes = plt.subplots(1, 2, figsize = (10, 4))
+axes[0].plot(Xt, color = 'black')
+axes[0].set_ylabel('Xt')
+axes[0].set_title('A')
+axes[1].plot(Yt, color = 'black')
+axes[1].set_ylabel('Yt')
+axes[1].set_title('B')
+for ax in axes:
+    ax.set_xlabel('Time')
+plt.tight_layout()
+plt.show()
 ```
 
 @fig-orig shows two series of length $T = 300$ simulated from the standard normal distribution, $N(0,1)$.
@@ -82,15 +77,21 @@ See the results (confidence interval and $p$-value) from the correlation $t$-tes
 ```{python}
 #| code-fold: false
 
-corr_coef = np.corrcoef(Xt, Yt)[0, 1]
-n = len(Xt)
-t_stat = corr_coef * np.sqrt((n - 2) / (1 - corr_coef ** 2))
-p_value = 2 * (1 - stats.t.cdf(np.abs(t_stat), n - 2))
-{"correlation": corr_coef, "t_statistic": t_stat, "p_value": p_value}
+def cor_test(x, y):
+    """Pearson's correlation t-test with a 95% confidence interval."""
+    res = stats.pearsonr(x, y)
+    n = len(x)
+    t_stat = res.statistic * np.sqrt((n - 2) / (1 - res.statistic**2))
+    ci = res.confidence_interval(confidence_level = 0.95)
+    print(f"t = {t_stat:.3f}, df = {n - 2}, p-value = {res.pvalue:.4g}")
+    print(f"95% confidence interval: [{ci.low:.4f}, {ci.high:.4f}]")
+    print(f"Sample correlation: {res.statistic:.4f}")
+
+cor_test(Xt, Yt)
 ```
 
 Not many time series behave like that in real life -- often we observe some trends. Let's add linear trends to our simulated data, for example, trends going in the same direction but with slopes of different magnitudes. 
-Here we use linear increasing trends, i.e., with positive slopes [@fig-TSwithTrends].
+Here we use linear increasing trends, i.e., with positive slopes [@fig-tswithtrends].
 
 ::: {.callout-note}
 It is probably a good idea to refrain from writing 'positive trends' (or 'negative trends') because they can be confused with 'good' or 'beneficial' trends. 
@@ -99,20 +100,24 @@ Contrary, a linear trend in pollutant concentrations with a positive slope (goin
 :::
 
 ```{python}
-#| label: fig-TSwithTrends
+#| label: fig-tswithtrends
 #| fig-cap: "Time series with trends."
 
-Xt = Xt + np.arange(1, T + 1) / 95
-Yt = Yt + np.arange(1, T + 1) / 50
+Xt = Xt + t / 95
+Yt = Yt + t / 50
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
-axes[0].plot(Xt, color = "black")
-axes[0].set_ylim(-2, 8)
-axes[0].set_title("Xt")
-axes[1].plot(Yt, color = "black")
-axes[1].set_ylim(-2, 8)
-axes[1].set_title("Yt")
-plt.tight_layout(); plt.show()
+fig, axes = plt.subplots(1, 2, figsize = (10, 4))
+axes[0].plot(Xt, color = 'black')
+axes[0].set_ylabel('Xt')
+axes[0].set_title('A')
+axes[1].plot(Yt, color = 'black')
+axes[1].set_ylabel('Yt')
+axes[1].set_title('B')
+for ax in axes:
+    ax.set_xlabel('Time')
+    ax.set_ylim(-2, 8)
+plt.tight_layout()
+plt.show()
 ```
 
 After adding trends to each of the time series, the correlation of $X_t$ and $Y_t$ is strong and statistically significant, but this is not necessarily because these series are so strongly related to each other. 
@@ -120,10 +125,7 @@ After adding trends to each of the time series, the correlation of $X_t$ and $Y_
 ```{python}
 #| code-fold: false
 
-corr_coef = np.corrcoef(Xt, Yt)[0, 1]
-t_stat = corr_coef * np.sqrt((n - 2) / (1 - corr_coef ** 2))
-p_value = 2 * (1 - stats.t.cdf(np.abs(t_stat), n - 2))
-{"correlation": corr_coef, "t_statistic": t_stat, "p_value": p_value}
+cor_test(Xt, Yt)
 ```
 
 Some other factors may be driving the dynamics (trends) of $X_t$ and $Y_t$ in the same direction. 
@@ -146,7 +148,7 @@ For more general approaches, see the next section.
 
 ## Common approaches to regressing time series with trends
 
-Consider a situation when we are given time series with trends (like in @fig-TSwithTrends), we do not know the data generating process (DGP; i.e., the true dependence structure), and we want to use these series in regression analysis.
+Consider a situation when we are given time series with trends (like in @fig-tswithtrends), we do not know the data generating process (DGP; i.e., the true dependence structure), and we want to use these series in regression analysis.
 
 In general, there are three alternative ways of dealing with trends in regression:
 
@@ -159,16 +161,15 @@ After these three approaches, here we consider a special case of cointegration (
 
 ### Incorporate time effects {#sec-incorporateTime}
 
-Based on the time series plots (@fig-TSwithTrends), a linear time trend would fit these data, since we see a linear increase of values with time (so we add a linear time effect $t$ in our model). 
+Based on the time series plots (@fig-tswithtrends), a linear time trend would fit these data, since we see a linear increase of values with time (so we add a linear time effect $t$ in our model). 
 Alternatively, e.g., if we observed parabolic structure, we could include $t+t^2$ or another form of trend.
 
 ```{python}
 #| code-fold: false
 
-t = np.arange(1, T + 1)
-X_reg = sm.add_constant(np.column_stack([Xt, t]))
-mod_time = sm.OLS(Yt, X_reg).fit()
-mod_time.summary()
+sim = pd.DataFrame({"Yt": Yt, "Xt": Xt, "t": t})
+mod_time = smf.ols("Yt ~ Xt + t", data = sim).fit()
+print(mod_time.summary())
 ```
 
 This model looks like this:
@@ -178,7 +179,7 @@ $$
 estimated as:
 \begin{align}
 \widehat{Y}_t &= \hat{\beta}_0 + \hat{\beta}_1X_t + \hat{\beta}_2t,\\
-\widehat{Y}_t &\approx  0.0008 - 0.0637X_t + 0.0207t.
+\widehat{Y}_t &= -0.1661 - 0.0821X_t + 0.0220t.
 \end{align}
 
 In the above model, the (highly statistically significant) time term took over the trend influence, thus, the coefficient for $X$ shows the 'real' relationship between $Y$ and $X$. 
@@ -188,7 +189,7 @@ Notice, the coefficient $\beta_1$ is not statistically significant, what we expe
 ### Use deviations from trends
 
 Here we fit a separate time trend (may be of a different form for each time series: linear, quadratic, log, etc.) for each variable and find deviations from these trends. 
-Based on @fig-TSwithTrends, linear trends are appropriate here:
+Based on @fig-tswithtrends, linear trends are appropriate here:
 $$
 Y_t = a_0 + a_1t + e_{(Y)t}; \quad X_t = b_0 + b_1t + e_{(X)t},
 $$
@@ -199,8 +200,8 @@ After the trend coefficients $a_0$, $a_1$, $b_0$, and $b_1$ are estimated,
 ```{python}
 #| code-fold: false
 
-MY = sm.OLS(Yt, sm.add_constant(t)).fit()
-MX = sm.OLS(Xt, sm.add_constant(t)).fit()
+MY = smf.ols("Yt ~ t", data = sim).fit()
+MX = smf.ols("Xt ~ t", data = sim).fit()
 ```
     
 the smoothed series are
@@ -216,14 +217,17 @@ $$
 #| label: fig-trendresid
 #| fig-cap: "Residuals from individually estimated linear trends."
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
-axes[0].plot(MY.resid, color = "black")
-axes[0].set_xlabel("t")
-axes[0].set_ylabel("eYt")
-axes[1].plot(MX.resid, color = "black")
-axes[1].set_xlabel("t")
-axes[1].set_ylabel("eXt")
-plt.tight_layout(); plt.show()
+fig, axes = plt.subplots(1, 2, figsize = (10, 4))
+axes[0].plot(MY.resid, color = 'black')
+axes[0].set_ylabel('eYt')
+axes[0].set_title('A')
+axes[1].plot(MX.resid, color = 'black')
+axes[1].set_ylabel('eXt')
+axes[1].set_title('B')
+for ax in axes:
+    ax.set_xlabel('t')
+plt.tight_layout()
+plt.show()
 ```
 
 Use the residuals in our regression model in place of the original variables:
@@ -234,8 +238,9 @@ $$
 ```{python}
 #| code-fold: false
 
-mod_devTrend = sm.OLS(MY.resid, sm.add_constant(MX.resid)).fit()
-mod_devTrend.summary()
+trend_resid = pd.DataFrame({"eYt": MY.resid, "eXt": MX.resid})
+mod_devTrend = smf.ols("eYt ~ eXt", data = trend_resid).fit()
+print(mod_devTrend.summary())
 ```
 
 We got the result (the relationship between the variables is not statistically significant) similar to running the model incorporating time trends in @sec-incorporateTime. 
@@ -252,33 +257,36 @@ $$
 where $B$ is the backward shift operator, $BX_t = X_{t-1}$.
 
 There are tests developed in econometrics to find the appropriate order of differences (unit-root tests). 
-Here, however, we will use the rule of thumb: for time trends looking linear (our case, see @fig-TSwithTrends) use the first-order differences, for parabolic shapes -- the second-order differences. 
+Here, however, we will use the rule of thumb: for time trends looking linear (our case, see @fig-tswithtrends) use the first-order differences, for parabolic shapes -- the second-order differences. 
 After differencing, the series should look stationary.
 
-The first-order differences for our series (@fig-TSdiffed) can be calculated as follows:
+The first-order differences for our series (@fig-tsdiffed) can be calculated as follows:
 
 ```{python}
 #| code-fold: false
 
-D1X = np.diff(Xt)
-D1Y = np.diff(Yt)
+D1X = Xt.diff()
+D1Y = Yt.diff()
 ```
 
 ```{python}
-#| label: fig-TSdiffed
+#| label: fig-tsdiffed
 #| fig-cap: "First-order differences of the time series."
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
-axes[0].plot(D1Y, color = "black")
-axes[0].set_xlabel("t")
-axes[0].set_title("D1Y")
-axes[1].plot(D1X, color = "black")
-axes[1].set_xlabel("t")
-axes[1].set_title("D1X")
-plt.tight_layout(); plt.show()
+fig, axes = plt.subplots(1, 2, figsize = (10, 4))
+axes[0].plot(D1Y, color = 'black')
+axes[0].set_ylabel('D1Y')
+axes[0].set_title('A')
+axes[1].plot(D1X, color = 'black')
+axes[1].set_ylabel('D1X')
+axes[1].set_title('B')
+for ax in axes:
+    ax.set_xlabel('t')
+plt.tight_layout()
+plt.show()
 ```
 
-The series of first-order differences look stationary (@fig-TSdiffed). 
+The series of first-order differences look stationary (@fig-tsdiffed). 
 Use these differenced series instead of the original time series in a regression model:
 $$
 \Delta Y_t = \beta_0 + \beta_1 \Delta X_t + \epsilon_t.
@@ -287,9 +295,12 @@ $$
 ```{python}
 #| code-fold: false
 
-mod_diff = sm.OLS(D1Y, sm.add_constant(D1X)).fit()
-mod_diff.summary()
+sim_diff = pd.DataFrame({"D1Y": D1Y, "D1X": D1X})
+mod_diff = smf.ols("D1Y ~ D1X", data = sim_diff).fit()
+print(mod_diff.summary())
 ```
+
+The first row of the differenced series is missing (there is no $X_0$ or $Y_0$), and `smf.ols()` drops it automatically, leaving $T - 1 = 299$ observations.
 
 As expected (since the original series $X_t$ and $Y_t$, before adding the trend, were uncorrelated), the coefficient $\beta_1$ and the whole regression model are not statistically significant.
 
@@ -305,8 +316,8 @@ $$
 ```{python}
 #| code-fold: false
 
-badModel = sm.OLS(Yt, sm.add_constant(Xt)).fit()
-badModel.summary()
+badModel = smf.ols("Yt ~ Xt", data = sim).fit()
+print(badModel.summary())
 ```
 
 The bad model shows spurious statistically significant effects, which are not true.
@@ -320,23 +331,25 @@ The bad model shows spurious statistically significant effects, which are not tr
 Recall the dishwasher example from the first lecture. 
 Let's use the above methods for regressing the time series of dishwasher shipments ($DISH_t$) and residential investments ($RES_t$).
 
-First, look at the time series plots of the raw data (@fig-TSdish).
+First, look at the time series plots of the raw data (@fig-tsdish).
 
 ```{python}
-#| label: fig-TSdish
+#| label: fig-tsdish
 #| fig-cap: "Time series plots of the dishwasher shipments (DISH) and residential investments (RES)."
 
-D = pd.read_csv(DATA_DIR / "dish.txt", sep = "\t")
-D = D.rename(columns = {"YEAR": "Year"})
+D = pd.read_csv("data/dish.txt", sep = "\t").rename(columns = {"YEAR": "Year"})
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
-axes[0].plot(D["Year"], D["DISH"], color = "black")
-axes[0].set_xlabel("Year")
-axes[0].set_ylabel("DISH")
-axes[1].plot(D["Year"], D["RES"], color = "black")
-axes[1].set_xlabel("Year")
-axes[1].set_ylabel("RES")
-plt.tight_layout(); plt.show()
+fig, axes = plt.subplots(1, 2, figsize = (10, 4))
+axes[0].plot(D["Year"], D["DISH"], color = 'black')
+axes[0].set_ylabel('DISH')
+axes[0].set_title('A')
+axes[1].plot(D["Year"], D["RES"], color = 'black')
+axes[1].set_ylabel('RES')
+axes[1].set_title('B')
+for ax in axes:
+    ax.set_xlabel('Year')
+plt.tight_layout()
+plt.show()
 ```
 
 **Incorporate time effects**
@@ -350,48 +363,47 @@ see the residual diagnostics below and in @fig-dishtimetrend.
 ```{python}
 #| code-fold: false
 
-X_dish = sm.add_constant(D[["RES", "Year"]])
-M_time = sm.OLS(D["DISH"], X_dish).fit()
-M_time.summary()
+M_time = smf.ols("DISH ~ RES + Year", data = D).fit()
+print(M_time.summary())
 ```
 
 ```{python}
 #| code-fold: false
 
-# Shapiro-Wilk test for normality
-sw_stat, sw_pval = stats.shapiro(M_time.resid)
-{"Shapiro_Wilk_stat": sw_stat, "Shapiro_Wilk_pvalue": sw_pval}
-```
-
-```{python}
-#| code-fold: false
-
-# Runs test for independence (simplified implementation)
-from statsmodels.sandbox.stats.runs import runstest_1samp
-runs_stat, runs_pval = runstest_1samp(M_time.resid, correction = False)
-{"Runs_test_stat": runs_stat, "Runs_test_pvalue": runs_pval}
+stat_sw, p_sw = stats.shapiro(M_time.resid)
+print(f"Shapiro-Wilk test: W = {stat_sw:.4f}, p-value = {p_sw:.4f}")
+z_runs, p_runs = runstest_1samp(M_time.resid, cutoff = "median", correction = False)
+print(f"Runs test: z = {z_runs:.4f}, p-value = {p_runs:.4f}")
 ```
 
 ```{python}
 #| label: fig-dishtimetrend
-#| fig-cap: "Diagnostics plots for residuals from equation dishtimetrend."
+#| fig-cap: "Diagnostics plots for residuals from @eq-dishtimetrend: residuals over time (A), their sample ACF (B), and Q-Q plot (C)."
 #| fig-height: 3
 
-fig, axes = plt.subplots(1, 3, figsize = (12, 3))
-axes[0].plot(D["Year"], M_time.resid, color = "black")
-axes[0].axhline(0, linestyle = "--", color = "blue")
-axes[0].set_xlabel("Year")
-axes[0].set_ylabel("Residuals")
-plot_acf(M_time.resid, ax = axes[1], lags = 15)
-axes[1].set_xlabel("Lag (years)")
-stats.probplot(M_time.resid, dist = "norm", plot = axes[2])
-axes[2].set_xlabel("Standard normal quantiles")
-plt.tight_layout(); plt.show()
+def plot_residuals(e, years):
+    fig, axes = plt.subplots(1, 3, figsize = (12, 3))
+    axes[0].plot(years, e, color = 'black')
+    axes[0].axhline(0, linestyle = '--', color = 'tab:blue')
+    axes[0].set_xlabel('Year')
+    axes[0].set_ylabel('Residuals')
+    axes[0].set_title('A')
+    plot_acf(e, zero = False, bartlett_confint = False, ax = axes[1])
+    axes[1].set_xlabel('Lag (years)')
+    axes[1].set_ylabel('ACF')
+    axes[1].set_title('B')
+    pg.qqplot(e, dist = 'norm', confidence = 0.95, ax = axes[2])
+    axes[2].set_xlabel('Standard normal quantiles')
+    axes[2].set_title('C')
+    plt.tight_layout()
+    plt.show()
+
+plot_residuals(M_time.resid, D["Year"])
 ```
 
 **Use differenced time series**
 
-Difference the time series (@fig-TSdishdiff) to use in the model
+Difference the time series (@fig-tsdishdiff) to use in the model
 $$
 \Delta DISH_t = \beta_0 + \beta_1 \Delta RES_t + \epsilon_t
 $${#eq-dishdiff}
@@ -400,63 +412,52 @@ see the residual diagnostics below and in @fig-dishdiff.
 ```{python}
 #| code-fold: false
 
-D_DISH = np.diff(D["DISH"])
-D_RES = np.diff(D["RES"])
-M_diff = sm.OLS(D_DISH, sm.add_constant(D_RES)).fit()
-M_diff.summary()
+D["D_DISH"] = D["DISH"].diff()
+D["D_RES"] = D["RES"].diff()
+M_diff = smf.ols("D_DISH ~ D_RES", data = D).fit()
+print(M_diff.summary())
 ```
 
 ```{python}
-#| label: fig-TSdishdiff
+#| label: fig-tsdishdiff
 #| fig-cap: "Time differences of dishwasher shipments and residential investments, and a scatterplot for assessing pairwise relationships."
 #| fig-height: 3
 
 fig, axes = plt.subplots(1, 3, figsize = (12, 3))
-axes[0].plot(D["Year"].iloc[1:], D_DISH, color = "black")
-axes[0].axhline(0, linestyle = "--", color = "blue")
-axes[0].set_xlabel("Year")
-axes[0].set_ylabel("D_DISH")
-axes[1].plot(D["Year"].iloc[1:], D_RES, color = "black")
-axes[1].axhline(0, linestyle = "--", color = "blue")
-axes[1].set_xlabel("Year")
-axes[1].set_ylabel("D_RES")
-axes[2].scatter(D_RES, D_DISH, color = "black", s = 20)
-axes[2].set_xlabel("D_RES")
-axes[2].set_ylabel("D_DISH")
-plt.tight_layout(); plt.show()
+axes[0].plot(D["Year"], D["D_DISH"], color = 'black')
+axes[0].axhline(0, linestyle = '--', color = 'tab:blue')
+axes[0].set_xlabel('Year')
+axes[0].set_ylabel('D_DISH')
+axes[0].set_title('A')
+axes[1].plot(D["Year"], D["D_RES"], color = 'black')
+axes[1].axhline(0, linestyle = '--', color = 'tab:blue')
+axes[1].set_xlabel('Year')
+axes[1].set_ylabel('D_RES')
+axes[1].set_title('B')
+axes[2].scatter(D["D_RES"], D["D_DISH"], color = 'black', s = 20)
+axes[2].set_xlabel('D_RES')
+axes[2].set_ylabel('D_DISH')
+axes[2].set_title('C')
+plt.tight_layout()
+plt.show()
 ```
 
 ```{python}
 #| code-fold: false
 
-# Shapiro-Wilk test for normality
-sw_stat, sw_pval = stats.shapiro(M_diff.resid)
-{"Shapiro_Wilk_stat": sw_stat, "Shapiro_Wilk_pvalue": sw_pval}
-```
-
-```{python}
-#| code-fold: false
-
-# Runs test for independence
-runs_stat, runs_pval = runstest_1samp(M_diff.resid, correction = False)
-{"Runs_test_stat": runs_stat, "Runs_test_pvalue": runs_pval}
+stat_sw, p_sw = stats.shapiro(M_diff.resid)
+print(f"Shapiro-Wilk test: W = {stat_sw:.4f}, p-value = {p_sw:.4f}")
+z_runs, p_runs = runstest_1samp(M_diff.resid, cutoff = "median", correction = False)
+print(f"Runs test: z = {z_runs:.4f}, p-value = {p_runs:.4f}")
 ```
 
 ```{python}
 #| label: fig-dishdiff
-#| fig-cap: "Diagnostics plots for residuals from equation dishdiff."
+#| fig-cap: "Diagnostics plots for residuals from @eq-dishdiff: residuals over time (A), their sample ACF (B), and Q-Q plot (C)."
 #| fig-height: 3
 
-fig, axes = plt.subplots(1, 3, figsize = (12, 3))
-axes[0].plot(D["Year"].iloc[1:], M_diff.resid, color = "black")
-axes[0].axhline(0, linestyle = "--", color = "blue")
-axes[0].set_xlabel("Year")
-axes[0].set_ylabel("Residuals")
-plot_acf(M_diff.resid, ax = axes[1], lags = 15)
-axes[1].set_xlabel("Lag (years)")
-stats.probplot(M_diff.resid, dist = "norm", plot = axes[2])
-axes[2].set_xlabel("Standard normal quantiles")
-plt.tight_layout(); plt.show()
+# The first year is dropped after differencing
+plot_residuals(M_diff.resid, D.loc[M_diff.resid.index, "Year"])
 ```
 :::
 
@@ -503,65 +504,51 @@ Thus, if the variables are cointegrated and the cointegration vector is known, t
 ```{python}
 #| echo: false
 
-# Simulate cointegrated series
-np.random.seed(1)
-e1 = np.random.normal(0, 0.5, 250)
-e2 = np.random.normal(0, 0.5, 250)
-
-# Create AR(3) process for u
-from statsmodels.tsa.arima_process import ArmaProcess
-ar_params = np.array([1, -0.6, 0.2, -0.1])
-ma_params = np.array([1])
-ar_process = ArmaProcess(ar_params, ma_params)
-u_ar3 = ar_process.generate_sample(nsample = 250, scale = 0.5)
-
-Xt_sim = np.cumsum(e2)
-Yt_sim = u_ar3 + 0.5 * Xt_sim
-Wt_sim = np.cumsum(np.random.normal(size = 250))
+np.random.seed(3)
+n = 250
+t = np.arange(1, n + 1)
+e2 = np.random.normal(0, 0.5, size = n)
+u_ar3 = ArmaProcess.from_coeffs([0.6, -0.2, 0.1]).generate_sample(n, scale = 0.5, burnin = 50)
+Xt = pd.Series(np.cumsum(e2), index = t)
+Yt = u_ar3 + 0.5 * Xt
+Wt = pd.Series(np.cumsum(np.random.normal(size = n)), index = t)
 ```
 
-Demonstrate the analysis using simulated time series (@fig-XYi1).
+Demonstrate the analysis using simulated time series (@fig-xyi1).
 
 ```{python}
-#| label: fig-XYi1
+#| label: fig-xyi1
 #| fig-cap: "Simulated I(1) time series."
 
-fig, axes = plt.subplots(1, 2, figsize = (12, 4))
-axes[0].plot(Xt_sim, color = "black")
-axes[0].set_title("Xt")
-axes[1].plot(Yt_sim, color = "black")
-axes[1].set_title("Yt")
-plt.tight_layout(); plt.show()
+fig, axes = plt.subplots(1, 2, figsize = (10, 4))
+axes[0].plot(Xt, color = 'black')
+axes[0].set_ylabel('Xt')
+axes[0].set_title('A')
+axes[1].plot(Yt, color = 'black')
+axes[1].set_ylabel('Yt')
+axes[1].set_title('B')
+for ax in axes:
+    ax.set_xlabel('Time')
+plt.tight_layout()
+plt.show()
 ```
 
-Apply unit-root test to check the integration order of each series:
+Apply unit-root test to check the integration order of each series. 
+Here we use the augmented Dickey--Fuller test (see @sec-trendtest) with the intercept and linear trend in the test regression (`regression = "ct"`) and the lag order fixed at $\lfloor (T-1)^{1/3} \rfloor$:
 
 ```{python}
 #| code-fold: false
 
-adf_Xt = adfuller(Xt_sim, regression = "c", autolag = "AIC")
-{"X_ADF_stat": adf_Xt[0], "X_pvalue": adf_Xt[1]}
-```
+def adf_test(x):
+    """ADF test with intercept and trend, and the lag order trunc((n - 1)^(1/3))."""
+    lags = int((len(x) - 1) ** (1 / 3))
+    stat, p_value, *_ = adfuller(x, maxlag = lags, regression = "ct", autolag = None)
+    print(f"Dickey-Fuller = {stat:.3f}, Lag order = {lags}, p-value = {p_value:.3f}")
 
-```{python}
-#| code-fold: false
-
-adf_dXt = adfuller(np.diff(Xt_sim), regression = "c", autolag = "AIC")
-{"dX_ADF_stat": adf_dXt[0], "dX_pvalue": adf_dXt[1]}
-```
-
-```{python}
-#| code-fold: false
-
-adf_Yt = adfuller(Yt_sim, regression = "c", autolag = "AIC")
-{"Y_ADF_stat": adf_Yt[0], "Y_pvalue": adf_Yt[1]}
-```
-
-```{python}
-#| code-fold: false
-
-adf_dYt = adfuller(np.diff(Yt_sim), regression = "c", autolag = "AIC")
-{"dY_ADF_stat": adf_dYt[0], "dY_pvalue": adf_dYt[1]}
+adf_test(Xt)
+adf_test(Xt.diff().dropna())
+adf_test(Yt)
+adf_test(Yt.diff().dropna())
 ```
 
 With the confidence of 95%, the ADF test results show that each of the time series, $X_t$ and $Y_t$, are I(1). 
@@ -576,46 +563,27 @@ The vector $[1, -b]$ is the cointegration vector.
 ```{python}
 #| code-fold: false
 
-longrun_model = sm.OLS(Yt_sim, sm.add_constant(Xt_sim)).fit()
-Ut_sim = longrun_model.resid
-adf_Ut = adfuller(Ut_sim, regression = "c", autolag = "AIC")
-{"U_ADF_stat": adf_Ut[0], "U_pvalue": adf_Ut[1]}
+coint_data = pd.DataFrame({"Yt": Yt, "Xt": Xt, "Wt": Wt})
+Ut = smf.ols("Yt ~ Xt", data = coint_data).fit().resid
+adf_test(Ut)
 ```
 
 While each of the time series $X_t$ and $Y_t$ is I(1), the resulting residual series $u_t \sim \mathrm{I}(0)$, thus we conclude, $X_t$ and $Y_t$ are cointegrated.
 
-Apply a simple error correction model (with $n_X = n_Y = 1$):
+Apply a simple error correction model (with $n_X = n_Y = 1$), creating the lagged variables with the `pandas` method `shift()`:
 
 ```{python}
 #| code-fold: false
 
-# Error correction term (lagged)
-ect = Ut_sim[:-1]
-
-# Differenced series
-dy = np.diff(Yt_sim)
-dx = np.diff(Xt_sim)
-
-# Lagged differences
-dy_lag1 = dy[:-1]
-dx_lag1 = dx[:-1]
-
-# Align all series (we need t-1 lags, so drop first observation of dy and dx)
-dy_ecm = dy[1:]
-dx_ecm = dx[1:]
-ect_ecm = ect[1:]
-dy_lag1_ecm = dy_lag1
-dx_lag1_ecm = dx_lag1
-
-# Fit ECM
-X_ecm = sm.add_constant(np.column_stack([ect_ecm, dy_lag1_ecm, dx_lag1_ecm]))
-ecm1 = sm.OLS(dy_ecm, X_ecm).fit()
-ecm1.summary()
+ecm_data = pd.DataFrame({
+    "dy": Yt.diff(),
+    "ect_lag1": Ut.shift(1),  # error correction term u_{t-1}
+    "dy_lag1": Yt.diff().shift(1),
+    "dx_lag1": Xt.diff().shift(1)
+})
+ecm1 = smf.ols("dy ~ ect_lag1 + dy_lag1 + dx_lag1", data = ecm_data).fit()
+print(ecm1.summary())
 ```
-
-::: {.callout-note}
-The R package `ecm` provides functions with a modified formulation of the model; Python users can implement ECM using standard OLS with properly lagged and differenced variables as shown above.
-:::
 :::
 
 In the example above, the time series were simulated as cointegrated. 
@@ -625,10 +593,8 @@ In this case, the linear combination of individually integrated $W_t$ and $X_t$ 
 ```{python}
 #| code-fold: false
 
-U2_model = sm.OLS(Wt_sim, sm.add_constant(Xt_sim)).fit()
-U2 = U2_model.resid
-adf_U2 = adfuller(U2, regression = "c", autolag = "AIC")
-{"U2_ADF_stat": adf_U2[0], "U2_pvalue": adf_U2[1]}
+U2 = smf.ols("Wt ~ Xt", data = coint_data).fit().resid
+adf_test(U2)
 ```
 
 
@@ -638,14 +604,33 @@ The Johansen test allows for more than one cointegrating relationship.
 The null hypothesis for the trace test is that the number of cointegration vectors is $r<k$, vs. the alternative that $r=k$. 
 The testing proceeds sequentially for $k=1,2,\dots$; and the first non-rejection of the null hypothesis is taken as an estimate of $r$.
 
-Using Python's `statsmodels`:
+Using the function `coint_johansen()` from `statsmodels`, with an intercept (`det_order = 0`) and one lagged difference (`k_ar_diff = 1`) in the underlying model, we obtain the trace statistics and the maximal eigenvalue statistics, which test $r$ cointegration vectors against $r+1$:
 
 ```{python}
 #| code-fold: false
 
-data_johansen = np.column_stack([Yt_sim, Xt_sim, Wt_sim])
-johansen_result = coint_johansen(data_johansen, det_order = 0, k_ar_diff = 1)
-{"trace_stat": johansen_result.lr1, "critical_values_90_95_99": johansen_result.cvt}
+vecm = coint_johansen(coint_data, det_order = 0, k_ar_diff = 1)
+
+hypotheses = ["r = 0", "r <= 1", "r <= 2"]
+levels = ["10pct", "5pct", "1pct"]
+trace = pd.DataFrame(vecm.cvt, index = hypotheses, columns = levels)
+trace.insert(0, "test", vecm.lr1)
+lambda_max = pd.DataFrame(vecm.cvm, index = hypotheses, columns = levels)
+lambda_max.insert(0, "test", vecm.lr2)
+
+print("Eigenvalues:", vecm.eig)
+print("\nTrace statistic and critical values:")
+print(trace.round(2))
+print("\nMaximal eigenvalue statistic and critical values:")
+print(lambda_max.round(2))
+```
+
+The eigenvectors, normalized to the first variable, are the estimated cointegration relations (the first column corresponds to the largest eigenvalue):
+
+```{python}
+#| code-fold: false
+
+pd.DataFrame(vecm.evec / vecm.evec[0], index = coint_data.columns).round(3)
 ```
 
 If two time series are cointegrated, then the usual regression in @eq-longr is the so-called long-run equilibrium relation or attractor, i.e., the relationship between $X_t$ and $Y_t$ can be explained by @eq-longr in a long run. 
