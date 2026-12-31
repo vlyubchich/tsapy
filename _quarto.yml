@@ -10,7 +10,7 @@ book:
     favicon: tsapy_fav.png
   #  cover-image: tsapy_cov.png
     repo-url: https://github.com/vlyubchich/tsapy/
-    repo-branch: master
+    repo-branch: main
     repo-actions: [edit, issue]
   # downloads: [pdf, epub]
   # sharing: [twitter, facebook]

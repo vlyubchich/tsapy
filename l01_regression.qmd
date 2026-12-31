@@ -124,9 +124,7 @@ How different are the patterns in @fig-dishresiduals from those in @fig-idealres
 #| fig-cap: "Estimated residuals plotted vs. time, fitted values, and predictor."
 #| fig-height: 3
 
-D = pd.read_csv("data/dish.txt", sep = "\t")
-if "YEAR" in D.columns:
-    D = D.rename(columns = {"YEAR": "Year"})
+D = pd.read_csv("data/dish.txt", sep = "\t").rename(columns = {"YEAR": "Year"})
 
 mod1 = smf.ols("DISH ~ RES", data = D).fit()
 resid1 = mod1.resid
@@ -249,6 +247,8 @@ Statistical software packages usually provide exact $p$-values based on the null
 ## Example: Dishwasher residuals DW test
 
 Apply the Durbin--Watson test to the residuals from the dishwashers example, i.e., `DISH` vs. `RES`, using the Python package `statsmodels`.
+The function `durbin_watson()` returns only the test statistic, so we compute the one-sided $p$-value ($H_1{:}~\rho > 0$) using the normal approximation above.
+For small samples, this approximation is less accurate than the exact $p$-values reported by some software (e.g., the R package `lmtest`).
 
 ```{python}
 #| code-fold: false
@@ -256,11 +256,10 @@ Apply the Durbin--Watson test to the residuals from the dishwashers example, i.e
 dw_stat = durbin_watson(resid1)
 print(f"Durbin-Watson statistic: {dw_stat:.4f}")
 
-# Approximate p-value calculation
+# Normal approximation; small DW (z < 0) indicates positive autocorrelation
 z = (dw_stat / 2 - 1) * np.sqrt(len(resid1))
-p_value_two_sided = 2 * norm.sf(np.abs(z))
-
-print(f"Two-sided p-value: {p_value_two_sided:.4f}")
+p_value = norm.cdf(z)
+print(f"One-sided p-value (H1: rho > 0): {p_value:.4g}")
 ```
 
 Based on the low $p$-value we can reject the $H_{0}$: $\rho = 0$ at the 95% confidence level and accept the alternative $H_{1}$: $\rho > 0$.
@@ -305,15 +304,17 @@ Runs test allows assessing only the first-order serial correlation in the residu
 
 ## Example: Dishwasher residuals runs test
 
+Here we count runs above and below the median.
+
 ```{python}
 #| code-fold: false
 
 # Runs test for simulated data
-z_x, p_x = runstest_1samp(x, correction = False)
+z_x, p_x = runstest_1samp(x, cutoff = "median", correction = False)
 print(f"Runs test for simulated data: z = {z_x:.4f}, p-value = {p_x:.4f}")
 
 # Runs test for residuals
-z_resid, p_resid = runstest_1samp(resid1, correction = False)
+z_resid, p_resid = runstest_1samp(resid1, cutoff = "median", correction = False)
 print(f"Runs test for residuals: z = {z_resid:.4f}, p-value = {p_resid:.4f}")
 ```
 
@@ -643,7 +644,7 @@ print(mod2.summary())
 We have a high $R^2_{adj}$ and both predictors are statistically significant, but can we already wholeheartedly trust these results? 
 We need to perform the residual diagnostics.
 
-Plot the estimated residuals $\hat{\epsilon}_{t} = \hat{Y}_{t} - Y_{t}$ vs. the observed $Y_{t}$ ($t = 1, 2, \dots, 26$ or `Year`) -- see @fig-dishresiduals2.
+Plot the estimated residuals $\hat{\epsilon}_{t} = Y_{t} - \hat{Y}_{t}$ vs. time ($t = 1, 2, \dots, 26$ or `Year`) and vs. the fitted values $\hat{Y}_{t}$ -- see @fig-dishresiduals2.
 The plots show a remaining pattern, with residuals peaking, then declining.
 The assumption of homoskedasticity is violated.
 We should update the model so that this pattern is modeled or removed.
@@ -683,17 +684,15 @@ Check that the residuals $\epsilon_{t}$ are uncorrelated (the Durbin--Watson and
 dw_stat2 = durbin_watson(resid2)
 print(f"Durbin-Watson statistic: {dw_stat2:.4f}")
 
-# Approximate p-value calculation
-z = (dw_stat / 2 - 1) * np.sqrt(len(resid1))
-p_value_two_sided = 2 * norm.sf(np.abs(z))
-
-print(f"Two-sided p-value: {p_value_two_sided:.4f}")
+z2 = (dw_stat2 / 2 - 1) * np.sqrt(len(resid2))
+p_value2 = norm.cdf(z2)
+print(f"One-sided p-value (H1: rho > 0): {p_value2:.4g}")
 ```
 
 ```{python}
 #| code-fold: false
 
-z_resid2, p_resid2 = runstest_1samp(resid2, correction = False)
+z_resid2, p_resid2 = runstest_1samp(resid2, cutoff = "median", correction = False)
 print(f"Runs test: z = {z_resid2:.4f}, p-value = {p_resid2:.4f}")
 ```
 

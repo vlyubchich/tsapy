@@ -61,3 +61,5 @@ build/
 
 /.quarto/
 **/*.quarto_ipynb
+
+notes.txt

@@ -14,8 +14,8 @@ pip install -r requirements.txt
 
 Core packages:
 - Data & math: numpy, pandas, scipy
-- Modeling: statsmodels (OLS, time series, diagnostics), pmdarima (auto-ARIMA), arch (GARCH), linearmodels (panel)
-- I/O: pyreadr (load .RData if needed)
+- Modeling: statsmodels (OLS, time series, diagnostics), pmdarima (auto-ARIMA), arch (GARCH), linearmodels (panel), pingouin (Q–Q plots with confidence bands)
+- I/O: pyreadr (load .RData if needed), yfinance (download financial data)
 - Viz: matplotlib, seaborn
 
 ## Build the book
@@ -50,14 +50,14 @@ The site is then available at `https://vlyubchich.github.io/tsapy/`.
 - Modeling:
   - `lm(y ~ x1 + x2, data=...)` → `statsmodels.formula.api.ols("y ~ x1 + x2", data=...).fit()`
   - Durbin–Watson: `statsmodels.stats.stattools.durbin_watson(resid)`
-  - Runs test: `statsmodels.sandbox.stats.runs.runstest_1samp(resid, correction=False)`
+  - Runs test: `statsmodels.sandbox.stats.runs.runstest_1samp(resid, cutoff="median", correction=False)` (median cutoff matches R's `lawstat`/`randtests`)
   - ARIMA/SARIMAX: `statsmodels.tsa.statespace.SARIMAX` or `pmdarima.auto_arima`
   - GARCH: `arch.arch_model`
   - Causality: `statsmodels.tsa.stattools.grangercausalitytests`
   - Panel: `linearmodels.panel.PanelOLS`
 - Normality checks:
   - Shapiro–Wilk: `scipy.stats.shapiro(x)`
-  - Q–Q plots: `statsmodels.api.ProbPlot(x).qqplot(line="45")` or `scipy.stats.probplot`
+  - Q–Q plots: `pingouin.qqplot(x, confidence=0.95)` (with a confidence envelope, like `ggpubr::ggqqplot()`) or `statsmodels.api.qqplot(x, line="q")`
 - Visualization:
   - Use seaborn/matplotlib (`sns.set_theme(style="whitegrid")`) and a consistent figure size (8x5 in).
 - Reproducibility:
@@ -66,7 +66,8 @@ The site is then available at `https://vlyubchich.github.io/tsapy/`.
 ## Current status
 
 - The project is configured to run with the Jupyter engine (`_quarto.yml`).
-- `l01_regression.qmd` is translated to Python and included in the chapters list.
-- Remaining chapters will be translated in-place (keeping filenames) and added to `_quarto.yml` as they’re ready.
-
-If you want me to translate additional chapters now, name the priority ones and I’ll proceed in small batches.
+- Reviewed and published (listed in `_quarto.yml`): `l01_regression.qmd`, appendices `s1_wls.qmd` and `s2_gls.qmd`.
+- Drafted in Python, pending review (commented out in `_quarto.yml`): `l02`–`l09`, `l12`, `l13`.
+  `l03_smoothing.qmd` and `l04_arma.qmd` each still contain one R chunk.
+- Not started (R placeholders only): `l10_causality.qmd`, `l11_panel.qmd`.
+- Chapters are translated in-place (keeping filenames) and uncommented in `_quarto.yml` once reviewed.
